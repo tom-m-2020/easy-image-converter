@@ -1,0 +1,356 @@
+Set-StrictMode -Version Latest
+
+function ConvertTo-NativeArgument {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Value)
+
+    if ($Value -notmatch '[\s"]') {
+        return $Value
+    }
+
+    return '"' + ($Value -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+}
+
+function Format-NativeCommand {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string[]]$Arguments
+    )
+
+    return (@($FilePath) + ($Arguments | ForEach-Object { ConvertTo-NativeArgument $_ })) -join ' '
+}
+
+function Invoke-NativeTool {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [scriptblock]$Log = { param($Message) },
+        [switch]$CaptureOutput
+    )
+
+    if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) {
+        throw "Tool not found: $FilePath"
+    }
+
+    & $Log (Format-NativeCommand -FilePath $FilePath -Arguments $Arguments)
+
+    if ($CaptureOutput) {
+        $output = @(& $FilePath @Arguments 2>&1)
+        $exitCode = $LASTEXITCODE
+        if ($exitCode -ne 0) {
+            foreach ($line in $output) { & $Log ([string]$line) }
+            throw "Tool exited with code $exitCode`: $FilePath"
+        }
+        return (($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine)
+    }
+
+    & $FilePath @Arguments 2>&1 | ForEach-Object { & $Log ([string]$_) }
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "Tool exited with code $exitCode`: $FilePath"
+    }
+}
+
+function Get-GreatestCommonDivisor {
+    param([int64]$A, [int64]$B)
+
+    while ($B -ne 0) {
+        $remainder = $A % $B
+        $A = $B
+        $B = $remainder
+    }
+    return [math]::Abs($A)
+}
+
+function Get-TargetDimensions {
+    param(
+        [Parameter(Mandatory)][int]$SourceWidth,
+        [Parameter(Mandatory)][int]$SourceHeight,
+        [Parameter(Mandatory)][int64]$TargetPixels,
+        [Parameter(Mandatory)][bool]$KeepRatio,
+        [Parameter(Mandatory)][int]$DivisibleBy
+    )
+
+    if ($SourceWidth -lt 1 -or $SourceHeight -lt 1) { throw 'Source dimensions must be positive.' }
+    if ($TargetPixels -le 0) {
+        return [pscustomobject]@{ Width = $SourceWidth; Height = $SourceHeight }
+    }
+
+    $scale = [math]::Sqrt($TargetPixels / ([double]$SourceWidth * $SourceHeight))
+    if ($KeepRatio) {
+        $divisor = Get-GreatestCommonDivisor $SourceWidth $SourceHeight
+        $ratioWidth = [int64]($SourceWidth / $divisor)
+        $ratioHeight = [int64]($SourceHeight / $divisor)
+        $multiple = [math]::Max(1, [int64][math]::Round([math]::Sqrt($TargetPixels / ([double]$ratioWidth * $ratioHeight))))
+        return [pscustomobject]@{
+            Width = [int]($ratioWidth * $multiple)
+            Height = [int]($ratioHeight * $multiple)
+        }
+    }
+
+    $step = [math]::Max(1, $DivisibleBy)
+    $width = [math]::Max($step, [int][math]::Round(($SourceWidth * $scale) / $step) * $step)
+    $height = [math]::Max($step, [int][math]::Round(($SourceHeight * $scale) / $step) * $step)
+    return [pscustomobject]@{ Width = $width; Height = $height }
+}
+
+function Get-ImageDimensions {
+    param([string]$MagickPath, [string]$InputPath, [scriptblock]$Log)
+
+    $value = Invoke-NativeTool -FilePath $MagickPath -Arguments @('identify', '-quiet', '-format', '%w %h', '--', $InputPath) -Log $Log -CaptureOutput
+    if ($value.Trim() -notmatch '^(\d+)\s+(\d+)$') { throw "Could not read image dimensions: $InputPath" }
+    return [pscustomobject]@{ Width = [int]$Matches[1]; Height = [int]$Matches[2] }
+}
+
+function Test-ImageHasProfile {
+    param(
+        [Parameter(Mandatory)][string]$MagickPath,
+        [Parameter(Mandatory)][string]$InputPath,
+        [Parameter(Mandatory)][string]$ProfileName,
+        [scriptblock]$Log = { param($Message) }
+    )
+
+    $profiles = Invoke-NativeTool -FilePath $MagickPath -Arguments @('identify', '-quiet', '-format', '%[profiles]', '--', $InputPath) -Log $Log -CaptureOutput
+    return (($profiles -split ',') -contains $ProfileName)
+}
+
+function Get-ImageTextProperty {
+    param([string]$MagickPath, [string]$InputPath, [string]$Name, [scriptblock]$Log)
+
+    $format = "%[property:$Name]"
+    $value = Invoke-NativeTool -FilePath $MagickPath -Arguments @('identify', '-quiet', '-format', $format, '--', $InputPath) -Log $Log -CaptureOutput
+    if ($value -eq $format -or [string]::IsNullOrEmpty($value)) { return $null }
+    return $value
+}
+
+function Add-CustomFieldsToXmp {
+    param(
+        [string]$ExistingXmpPath,
+        [Parameter(Mandatory)][string]$OutputPath,
+        [Parameter(Mandatory)][hashtable]$Fields
+    )
+
+    if ($ExistingXmpPath -and (Test-Path -LiteralPath $ExistingXmpPath)) {
+        [xml]$document = Get-Content -LiteralPath $ExistingXmpPath -Raw
+    }
+    else {
+        [xml]$document = '<?xml version="1.0" encoding="UTF-8"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/></x:xmpmeta>'
+    }
+
+    $namespaces = [System.Xml.XmlNamespaceManager]::new($document.NameTable)
+    $namespaces.AddNamespace('rdf', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#')
+    $rdf = $document.SelectSingleNode('//rdf:RDF', $namespaces)
+    if (-not $rdf) { throw 'The source XMP packet does not contain an RDF element.' }
+
+    $description = $document.CreateElement('rdf', 'Description', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#')
+    [void]$description.SetAttribute('about', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#', '')
+    foreach ($name in $Fields.Keys) {
+        if ($null -eq $Fields[$name]) { continue }
+        $element = $document.CreateElement('eic', $name, 'https://easy-image-converter.local/metadata/1.0/')
+        $element.InnerText = [string]$Fields[$name]
+        [void]$description.AppendChild($element)
+    }
+    [void]$rdf.AppendChild($description)
+
+    $settings = [System.Xml.XmlWriterSettings]::new()
+    $settings.Encoding = [System.Text.UTF8Encoding]::new($false)
+    $settings.Indent = $true
+    $writer = [System.Xml.XmlWriter]::Create($OutputPath, $settings)
+    try { $document.Save($writer) }
+    finally { $writer.Dispose() }
+}
+
+function Get-SafeOutputName {
+    param(
+        [Parameter(Mandatory)][string]$Template,
+        [Parameter(Mandatory)][string]$InputPath,
+        [Parameter(Mandatory)][int]$Index,
+        [Parameter(Mandatory)][int]$Width,
+        [Parameter(Mandatory)][int]$Height
+    )
+
+    $source = Get-Item -LiteralPath $InputPath
+    $values = @{
+        Filename = [System.IO.Path]::GetFileNameWithoutExtension($source.Name)
+        Extension = $source.Extension.TrimStart('.')
+        Index = [string]$Index
+        Width = [string]$Width
+        Height = [string]$Height
+        MP = (($Width * [double]$Height) / 1048576).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
+        ParentFolder = $source.Directory.Name
+    }
+    $name = $Template
+    foreach ($key in $values.Keys) { $name = $name.Replace("{$key}", $values[$key]) }
+    foreach ($character in [System.IO.Path]::GetInvalidFileNameChars()) { $name = $name.Replace([string]$character, '_') }
+    $name = $name.Trim().TrimEnd('.')
+    if (-not $name) { throw 'The filename template produced an empty filename.' }
+    return $name + '.avif'
+}
+
+function Resolve-OutputPath {
+    param([string]$OutputDirectory, [string]$FileName, [string]$CollisionPolicy)
+
+    $path = Join-Path $OutputDirectory $FileName
+    if (-not (Test-Path -LiteralPath $path)) { return $path }
+    switch ($CollisionPolicy) {
+        'Overwrite' { return $path }
+        'Skip' { return $null }
+        'Add number' {
+            $stem = [System.IO.Path]::GetFileNameWithoutExtension($FileName)
+            $extension = [System.IO.Path]::GetExtension($FileName)
+            for ($number = 2; ; $number++) {
+                $candidate = Join-Path $OutputDirectory ("$stem ($number)$extension")
+                if (-not (Test-Path -LiteralPath $candidate)) { return $candidate }
+            }
+        }
+        default { throw "Unknown collision policy: $CollisionPolicy" }
+    }
+}
+
+function Invoke-AvifConversion {
+    param(
+        [Parameter(Mandatory)][hashtable]$Settings,
+        [Parameter(Mandatory)][string]$InputPath,
+        [Parameter(Mandatory)][int]$Index,
+        [scriptblock]$Log = { param($Message) }
+    )
+
+    $inputPath = [System.IO.Path]::GetFullPath($InputPath)
+    if (-not (Test-Path -LiteralPath $inputPath -PathType Leaf)) {
+        throw "Input image not found: $inputPath"
+    }
+
+    $outputDirectory = [System.IO.Path]::GetFullPath([string]$Settings.OutputDirectory)
+    [System.IO.Directory]::CreateDirectory($outputDirectory) | Out-Null
+    $sourceDimensions = Get-ImageDimensions -MagickPath $Settings.MagickPath -InputPath $inputPath -Log $Log
+    $targetPixels = [int64][math]::Round([double]$Settings.TargetMegapixels * 1048576)
+    $dimensions = Get-TargetDimensions -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetPixels $targetPixels -KeepRatio ([bool]$Settings.KeepRatio) -DivisibleBy ([int]$Settings.DivisibleBy)
+    $fileName = Get-SafeOutputName -Template ([string]$Settings.FilenameTemplate) -InputPath $inputPath -Index $Index -Width $dimensions.Width -Height $dimensions.Height
+    $outputPath = Resolve-OutputPath -OutputDirectory $outputDirectory -FileName $fileName -CollisionPolicy ([string]$Settings.CollisionPolicy)
+    if (-not $outputPath) {
+        & $Log "Skipped existing output: $fileName"
+        return [pscustomobject]@{ Skipped = $true; Failed = $false; InputPath = $inputPath; OutputPath = $null; Width = $dimensions.Width; Height = $dimensions.Height }
+    }
+
+    $temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("EasyImageConverter-" + [guid]::NewGuid().ToString('N'))
+    [System.IO.Directory]::CreateDirectory($temporaryDirectory) | Out-Null
+
+    try {
+        & $Log "[$Index] $inputPath -> $outputPath ($($dimensions.Width)x$($dimensions.Height))"
+        $intermediatePath = Join-Path $temporaryDirectory 'intermediate.png'
+
+        $magickArguments = @($inputPath, '-filter', [string]$Settings.ResizeFilter)
+        if ($targetPixels -gt 0) {
+            $magickArguments += @('-resize', "$($dimensions.Width)x$($dimensions.Height)!")
+        }
+        if ([bool]$Settings.RemoveAlpha) {
+            $magickArguments += @('-background', [string]$Settings.BackgroundColor, '-alpha', 'remove', '-alpha', 'off')
+        }
+        $magickArguments += $intermediatePath
+
+        Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments $magickArguments -Log $Log
+
+        $commonArguments = @(
+            '--codec', [string]$Settings.Codec,
+            '--speed', [string]$Settings.Speed,
+            '--jobs', [string]$Settings.Jobs,
+            '--depth', [string]$Settings.Depth,
+            '--yuv', [string]$Settings.Yuv,
+            '--ignore-icc',
+            '--ignore-exif',
+            '--ignore-xmp'
+        )
+        if ([bool]$Settings.SharpYuv -and [string]$Settings.Yuv -eq '420') {
+            $commonArguments += '--sharpyuv'
+        }
+        foreach ($profile in @(@('PreserveIcc', 'icc', '--icc'), @('PreserveExif', 'exif', '--exif'))) {
+            if ([bool]$Settings[$profile[0]] -and (Test-ImageHasProfile -MagickPath $Settings.MagickPath -InputPath $inputPath -ProfileName $profile[1] -Log $Log)) {
+                $profilePath = Join-Path $temporaryDirectory ("metadata." + $profile[1])
+                Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments @($inputPath, ($profile[1] + ':' + $profilePath)) -Log $Log
+                $commonArguments += @($profile[2], $profilePath)
+            }
+        }
+
+        $sourceXmpPath = $null
+        if ([bool]$Settings.PreserveXmp -and (Test-ImageHasProfile -MagickPath $Settings.MagickPath -InputPath $inputPath -ProfileName 'xmp' -Log $Log)) {
+            $sourceXmpPath = Join-Path $temporaryDirectory 'source.xmp'
+            Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments @($inputPath, "xmp:$sourceXmpPath") -Log $Log
+        }
+        $customFields = @{}
+        foreach ($field in @(@('PreserveParameters', 'parameters'), @('PreservePrompt', 'prompt'), @('PreserveWorkflow', 'workflow'))) {
+            if ([bool]$Settings[$field[0]]) {
+                $customFields[$field[1]] = Get-ImageTextProperty -MagickPath $Settings.MagickPath -InputPath $inputPath -Name $field[1] -Log $Log
+            }
+        }
+        if ($sourceXmpPath -or ($customFields.Values | Where-Object { $null -ne $_ })) {
+            $finalXmpPath = Join-Path $temporaryDirectory 'metadata.xmp'
+            Add-CustomFieldsToXmp -ExistingXmpPath $sourceXmpPath -OutputPath $finalXmpPath -Fields $customFields
+            $commonArguments += @('--xmp', $finalXmpPath)
+        }
+
+        $qualityEnabled = [bool]$Settings.QualityEnabled
+        $selectedQuality = [int]$Settings.Quality
+        $maximumBytesEnabled = [bool]$Settings.MaximumBytesEnabled
+        $maximumBytes = [int64]$Settings.MaximumBytes
+        if (-not $qualityEnabled -and -not $maximumBytesEnabled) {
+            throw 'Quality for color and Maximum bytes cannot both be disabled.'
+        }
+
+        $candidatePath = Join-Path $temporaryDirectory 'candidate.avif'
+        $bestPath = Join-Path $temporaryDirectory 'best.avif'
+        $bestQuality = $null
+        $low = 0
+        $high = 100
+
+        if ($qualityEnabled) {
+            & $Log "Testing selected quality $selectedQuality..."
+            $arguments = $commonArguments + @('--qcolor', [string]$selectedQuality, '--', $intermediatePath, $candidatePath)
+            Invoke-NativeTool -FilePath $Settings.AvifEncPath -Arguments $arguments -Log $Log
+            $candidateBytes = (Get-Item -LiteralPath $candidatePath).Length
+            & $Log "Quality $selectedQuality produced $candidateBytes bytes."
+
+            if (-not $maximumBytesEnabled -or $candidateBytes -le $maximumBytes) {
+                Copy-Item -LiteralPath $candidatePath -Destination $outputPath -Force
+                return [pscustomobject]@{ Skipped = $false; Failed = $false; InputPath = $inputPath; Quality = $selectedQuality; Bytes = $candidateBytes; OutputPath = $outputPath; Width = $dimensions.Width; Height = $dimensions.Height }
+            }
+
+            & $Log "Selected quality exceeds $maximumBytes bytes; searching lower qualities."
+            $high = $selectedQuality - 1
+        }
+
+        while ($low -le $high) {
+            $quality = [int][math]::Floor(($low + $high) / 2)
+            if (Test-Path -LiteralPath $candidatePath) {
+                Remove-Item -LiteralPath $candidatePath -Force
+            }
+
+            & $Log "Testing quality $quality..."
+            $arguments = $commonArguments + @('--qcolor', [string]$quality, '--', $intermediatePath, $candidatePath)
+            Invoke-NativeTool -FilePath $Settings.AvifEncPath -Arguments $arguments -Log $Log
+            $candidateBytes = (Get-Item -LiteralPath $candidatePath).Length
+            & $Log "Quality $quality produced $candidateBytes bytes."
+
+            if ($candidateBytes -le $maximumBytes) {
+                Copy-Item -LiteralPath $candidatePath -Destination $bestPath -Force
+                $bestQuality = $quality
+                $low = $quality + 1
+            }
+            else {
+                $high = $quality - 1
+            }
+        }
+
+        if ($null -eq $bestQuality) {
+            throw "The AVIF exceeds $maximumBytes bytes even at quality 0. Metadata and container overhead may be too large."
+        }
+
+        Copy-Item -LiteralPath $bestPath -Destination $outputPath -Force
+        $bytes = (Get-Item -LiteralPath $outputPath).Length
+        & $Log "Selected quality $bestQuality; final size $bytes bytes."
+        return [pscustomobject]@{ Skipped = $false; Failed = $false; InputPath = $inputPath; Quality = $bestQuality; Bytes = $bytes; OutputPath = $outputPath; Width = $dimensions.Width; Height = $dimensions.Height }
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporaryDirectory) {
+            Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force
+        }
+    }
+}
