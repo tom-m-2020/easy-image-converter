@@ -732,7 +732,7 @@ $totalPixels.Maximum = 100000
 $totalPixels.DecimalPlaces = 2
 $totalPixels.Increment = 0.05
 $totalPixels.Value = 1.00
-Add-SettingRow 2 'Target MP (1 MP = 1024²)' $totalPixels
+Add-SettingRow 2 'Target megapixels' $totalPixels
 
 $dimensionPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $dimensionPanel.AutoSize = $true
