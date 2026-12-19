@@ -6,6 +6,129 @@ Add-Type -AssemblyName System.Drawing
 
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
+$appVersion = 'Development build'
+$versionPath = Join-Path $PSScriptRoot 'app-version.json'
+if (Test-Path -LiteralPath $versionPath) {
+    try {
+        $versionInfo = Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
+        if ($versionInfo.version) { $appVersion = [string]$versionInfo.version }
+    }
+    catch {
+        $appVersion = 'Unknown version'
+    }
+}
+
+$settingsDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'EasyImageConverter'
+$appSettingsPath = Join-Path $settingsDirectory 'settings.json'
+$appSettings = @{
+    MagickPath = ''
+    AvifEncPath = ''
+}
+if (Test-Path -LiteralPath $appSettingsPath) {
+    try {
+        $savedSettings = Get-Content -LiteralPath $appSettingsPath -Raw | ConvertFrom-Json
+        if ($savedSettings.MagickPath) { $appSettings.MagickPath = [string]$savedSettings.MagickPath }
+        if ($savedSettings.AvifEncPath) { $appSettings.AvifEncPath = [string]$savedSettings.AvifEncPath }
+    }
+    catch {
+        [System.Windows.Forms.MessageBox]::Show(
+            "Could not read the saved settings file.`r`n`r`n$($_.Exception.Message)",
+            'Settings warning', 'OK', 'Warning') | Out-Null
+    }
+}
+foreach ($tool in @(@('MagickPath', 'magick.exe'), @('AvifEncPath', 'avifenc.exe'))) {
+    if (-not $appSettings[$tool[0]]) {
+        $resolved = Get-Command $tool[1] -ErrorAction SilentlyContinue
+        if ($resolved) { $appSettings[$tool[0]] = $resolved.Source }
+    }
+}
+
+function Show-SettingsDialog {
+    param([hashtable]$Settings, [string]$SettingsPath, [System.Windows.Forms.IWin32Window]$Owner)
+
+    $settingsForm = [System.Windows.Forms.Form]::new()
+    $settingsForm.Text = 'Settings'
+    $settingsForm.StartPosition = 'CenterParent'
+    $settingsForm.ClientSize = [System.Drawing.Size]::new(650, 155)
+    $settingsForm.FormBorderStyle = 'FixedDialog'
+    $settingsForm.MaximizeBox = $false
+    $settingsForm.MinimizeBox = $false
+
+    $settingsTable = [System.Windows.Forms.TableLayoutPanel]::new()
+    $settingsTable.Dock = 'Fill'
+    $settingsTable.Padding = [System.Windows.Forms.Padding]::new(12)
+    $settingsTable.ColumnCount = 3
+    $settingsTable.RowCount = 3
+    $settingsTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 95))
+    $settingsTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
+    $settingsTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 90))
+    $settingsForm.Controls.Add($settingsTable)
+
+    $pathBoxes = @{}
+    foreach ($item in @(@(0, 'magick.exe', 'MagickPath'), @(1, 'avifenc.exe', 'AvifEncPath'))) {
+        $label = [System.Windows.Forms.Label]::new()
+        $label.Text = $item[1]
+        $label.Anchor = 'Left'
+        $label.AutoSize = $true
+        $pathBox = [System.Windows.Forms.TextBox]::new()
+        $pathBox.Text = $Settings[$item[2]]
+        $pathBox.Dock = 'Fill'
+        $browseButton = [System.Windows.Forms.Button]::new()
+        $browseButton.Text = 'Browse...'
+        $browseButton.Dock = 'Fill'
+        $browseButton.Add_Click({
+            $dialog = [System.Windows.Forms.OpenFileDialog]::new()
+            $dialog.Filter = "Executable|$($item[1])|All executables|*.exe"
+            if ($pathBox.Text) { $dialog.FileName = $pathBox.Text }
+            if ($dialog.ShowDialog($settingsForm) -eq 'OK') { $pathBox.Text = $dialog.FileName }
+            $dialog.Dispose()
+        }.GetNewClosure())
+        $settingsTable.Controls.Add($label, 0, $item[0])
+        $settingsTable.Controls.Add($pathBox, 1, $item[0])
+        $settingsTable.Controls.Add($browseButton, 2, $item[0])
+        $pathBoxes[$item[2]] = $pathBox
+    }
+
+    $buttonPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $buttonPanel.FlowDirection = 'RightToLeft'
+    $buttonPanel.Dock = 'Fill'
+    $saveButton = [System.Windows.Forms.Button]::new()
+    $saveButton.Text = 'Save'
+    $saveButton.AutoSize = $true
+    $cancelButton = [System.Windows.Forms.Button]::new()
+    $cancelButton.Text = 'Cancel'
+    $cancelButton.AutoSize = $true
+    $cancelButton.DialogResult = 'Cancel'
+    $buttonPanel.Controls.AddRange(@($cancelButton, $saveButton))
+    $settingsTable.Controls.Add($buttonPanel, 0, 2)
+    $settingsTable.SetColumnSpan($buttonPanel, 3)
+    $settingsForm.AcceptButton = $saveButton
+    $settingsForm.CancelButton = $cancelButton
+
+    $saveButton.Add_Click({
+        try {
+            $newMagickPath = $pathBoxes.MagickPath.Text.Trim()
+            $newAvifEncPath = $pathBoxes.AvifEncPath.Text.Trim()
+            [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($SettingsPath)) | Out-Null
+            [ordered]@{
+                MagickPath = $newMagickPath
+                AvifEncPath = $newAvifEncPath
+            } | ConvertTo-Json | Set-Content -LiteralPath $SettingsPath -Encoding UTF8
+            $Settings.MagickPath = $newMagickPath
+            $Settings.AvifEncPath = $newAvifEncPath
+            $settingsForm.DialogResult = 'OK'
+            $settingsForm.Close()
+        }
+        catch {
+            [System.Windows.Forms.MessageBox]::Show(
+                $settingsForm, $_.Exception.Message, 'Could not save settings', 'OK', 'Error') | Out-Null
+        }
+    }.GetNewClosure())
+
+    [void]$settingsForm.ShowDialog($Owner)
+    $settingsForm.Dispose()
+}
+
 $form = [System.Windows.Forms.Form]::new()
 $form.Text = 'Easy Image Converter'
 $form.StartPosition = 'CenterScreen'
@@ -16,15 +139,14 @@ $table = [System.Windows.Forms.TableLayoutPanel]::new()
 $table.Dock = 'Fill'
 $table.Padding = [System.Windows.Forms.Padding]::new(12)
 $table.ColumnCount = 3
-$table.RowCount = 19
+$table.RowCount = 17
 $table.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 150))
 $table.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
 $table.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 90))
-for ($row = 0; $row -lt 18; $row++) {
+for ($row = 0; $row -lt 16; $row++) {
     $table.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::AutoSize))
 }
 $table.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
-$form.Controls.Add($table)
 
 function Add-PathRow {
     param([int]$Row, [string]$Label, [string]$Filter, [string]$Mode)
@@ -87,8 +209,6 @@ $inputBox = Add-PathRow 0 'Input images' 'Images|*.png;*.jpg;*.jpeg;*.webp;*.tif
 $inputBox.ReadOnly = $true
 $inputBox.Tag = [string[]]@()
 $outputBox = Add-PathRow 1 'Output folder' '' 'Folder'
-$magickBox = Add-PathRow 2 'magick.exe' 'ImageMagick|magick.exe|Executable|*.exe' 'OpenSingle'
-$avifEncBox = Add-PathRow 3 'avifenc.exe' 'avifenc|avifenc.exe|Executable|*.exe' 'OpenSingle'
 
 $totalPixels = [System.Windows.Forms.NumericUpDown]::new()
 $totalPixels.Minimum = 0
@@ -96,7 +216,7 @@ $totalPixels.Maximum = 100000
 $totalPixels.DecimalPlaces = 2
 $totalPixels.Increment = 0.05
 $totalPixels.Value = 1.00
-Add-SettingRow 4 'Target MP (1 MP = 1024²)' $totalPixels
+Add-SettingRow 2 'Target MP (1 MP = 1024²)' $totalPixels
 
 $dimensionPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $dimensionPanel.AutoSize = $true
@@ -113,7 +233,7 @@ $divisibleBy.Maximum = 65536
 $divisibleBy.Value = 8
 $divisibleBy.Width = 80
 $dimensionPanel.Controls.AddRange(@($keepRatio, $divisibleLabel, $divisibleBy))
-Add-SettingRow 5 'Dimensions' $dimensionPanel
+Add-SettingRow 3 'Dimensions' $dimensionPanel
 
 $resizeFilter = [System.Windows.Forms.ComboBox]::new()
 $resizeFilter.DropDownStyle = 'DropDownList'
@@ -123,8 +243,8 @@ $resizeCondition = [System.Windows.Forms.ComboBox]::new()
 $resizeCondition.DropDownStyle = 'DropDownList'
 [void]$resizeCondition.Items.AddRange([object[]]@('Always', 'Reduce only', 'Enlarge only'))
 $resizeCondition.SelectedItem = 'Always'
-Add-SettingRow 6 'Enlarge / Reduce' $resizeCondition
-Add-SettingRow 7 'Scaling method' $resizeFilter
+Add-SettingRow 4 'Enlarge / Reduce' $resizeCondition
+Add-SettingRow 5 'Scaling method' $resizeFilter
 
 $quality = [System.Windows.Forms.NumericUpDown]::new()
 $quality.Minimum = 0
@@ -148,7 +268,7 @@ $qualityPanel.Controls.Add($qualityEnabled)
 $qualityPanel.Controls.Add($quality)
 $qualityPanel.Controls.Add($qualityStepLabel)
 $qualityPanel.Controls.Add($qualitySearchStep)
-Add-SettingRow 8 'Quality for color' $qualityPanel
+Add-SettingRow 6 'Quality for color' $qualityPanel
 
 $maximumBytes = [System.Windows.Forms.NumericUpDown]::new()
 $maximumBytes.Minimum = 1
@@ -162,7 +282,7 @@ $maximumBytesEnabled.Text = 'Enabled'
 $maximumBytesEnabled.Checked = $true
 $maximumBytesPanel.Controls.Add($maximumBytesEnabled)
 $maximumBytesPanel.Controls.Add($maximumBytes)
-Add-SettingRow 9 'Maximum bytes' $maximumBytesPanel
+Add-SettingRow 7 'Maximum bytes' $maximumBytesPanel
 
 $encodingPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $encodingPanel.AutoSize = $true
@@ -187,16 +307,16 @@ foreach ($item in @(
         'Speed' { $speedBox = $combo }
     }
 }
-Add-SettingRow 10 'Encoding' $encodingPanel
+Add-SettingRow 8 'Encoding' $encodingPanel
 
 $jobsBox = [System.Windows.Forms.TextBox]::new()
 $jobsBox.Text = 'all'
-Add-SettingRow 11 'Worker jobs' $jobsBox
+Add-SettingRow 9 'Worker jobs' $jobsBox
 
 $sharpYuv = [System.Windows.Forms.CheckBox]::new()
 $sharpYuv.Text = 'Use SharpYUV for YUV 4:2:0'
 $sharpYuv.Checked = $true
-Add-SettingRow 12 'Chroma conversion' $sharpYuv
+Add-SettingRow 10 'Chroma conversion' $sharpYuv
 
 $alphaPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $alphaPanel.AutoSize = $true
@@ -208,7 +328,7 @@ $backgroundBox.Text = 'white'
 $backgroundBox.Width = 160
 $alphaPanel.Controls.Add($removeAlpha)
 $alphaPanel.Controls.Add($backgroundBox)
-Add-SettingRow 13 'Alpha' $alphaPanel
+Add-SettingRow 11 'Alpha' $alphaPanel
 
 $metadataPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $metadataPanel.AutoSize = $true
@@ -229,7 +349,7 @@ foreach ($item in @(
     $metadataPanel.Controls.Add($checkBox)
     $metadataControls[$item[0]] = $checkBox
 }
-Add-SettingRow 14 'Keep metadata' $metadataPanel
+Add-SettingRow 12 'Keep metadata' $metadataPanel
 
 $outputPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $outputPanel.AutoSize = $true
@@ -244,7 +364,7 @@ $collisionBox.DropDownStyle = 'DropDownList'
 $collisionBox.SelectedItem = 'Add number'
 $collisionBox.Width = 110
 $outputPanel.Controls.AddRange(@($templateLabel, $templateBox, $collisionLabel, $collisionBox))
-Add-SettingRow 15 'Output naming' $outputPanel
+Add-SettingRow 13 'Output naming' $outputPanel
 
 $buttonPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $buttonPanel.FlowDirection = 'LeftToRight'
@@ -262,12 +382,12 @@ $wrapLog.Margin = [System.Windows.Forms.Padding]::new(16, 6, 0, 0)
 $buttonPanel.Controls.Add($convertButton)
 $buttonPanel.Controls.Add($openOutputButton)
 $buttonPanel.Controls.Add($wrapLog)
-Add-SettingRow 16 'Action' $buttonPanel
+Add-SettingRow 14 'Action' $buttonPanel
 
 $statusLabel = [System.Windows.Forms.Label]::new()
 $statusLabel.Text = 'Ready.'
 $statusLabel.AutoSize = $true
-Add-SettingRow 17 'Status' $statusLabel
+Add-SettingRow 15 'Status' $statusLabel
 
 $logBox = [System.Windows.Forms.TextBox]::new()
 $logBox.Multiline = $true
@@ -275,8 +395,51 @@ $logBox.ReadOnly = $true
 $logBox.ScrollBars = 'Both'
 $logBox.WordWrap = $false
 $logBox.Dock = 'Fill'
-$table.Controls.Add($logBox, 0, 18)
+$table.Controls.Add($logBox, 0, 16)
 $table.SetColumnSpan($logBox, 3)
+
+$menuStrip = [System.Windows.Forms.MenuStrip]::new()
+$fileMenu = [System.Windows.Forms.ToolStripMenuItem]::new('&File')
+$selectImagesMenuItem = [System.Windows.Forms.ToolStripMenuItem]::new('Select images...')
+$exitMenuItem = [System.Windows.Forms.ToolStripMenuItem]::new('E&xit')
+[void]$fileMenu.DropDownItems.Add($selectImagesMenuItem)
+[void]$fileMenu.DropDownItems.Add([System.Windows.Forms.ToolStripSeparator]::new())
+[void]$fileMenu.DropDownItems.Add($exitMenuItem)
+
+$toolsMenu = [System.Windows.Forms.ToolStripMenuItem]::new('&Tools')
+$settingsMenuItem = [System.Windows.Forms.ToolStripMenuItem]::new('&Settings...')
+[void]$toolsMenu.DropDownItems.Add($settingsMenuItem)
+
+$helpMenu = [System.Windows.Forms.ToolStripMenuItem]::new('&Help')
+$aboutMenuItem = [System.Windows.Forms.ToolStripMenuItem]::new('&About')
+[void]$helpMenu.DropDownItems.Add($aboutMenuItem)
+
+[void]$menuStrip.Items.AddRange([System.Windows.Forms.ToolStripItem[]]@($fileMenu, $toolsMenu, $helpMenu))
+$form.MainMenuStrip = $menuStrip
+$rootLayout = [System.Windows.Forms.TableLayoutPanel]::new()
+$rootLayout.Dock = 'Fill'
+$rootLayout.ColumnCount = 1
+$rootLayout.RowCount = 2
+$rootLayout.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
+$rootLayout.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::AutoSize))
+$rootLayout.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
+$menuStrip.Dock = 'Fill'
+$rootLayout.Controls.Add($menuStrip, 0, 0)
+$rootLayout.Controls.Add($table, 0, 1)
+$form.Controls.Add($rootLayout)
+
+$selectImagesButton = $table.GetControlFromPosition(2, 0)
+$selectImagesMenuItem.Add_Click({ $selectImagesButton.PerformClick() })
+$exitMenuItem.Add_Click({ $form.Close() })
+$settingsMenuItem.Add_Click({ Show-SettingsDialog $appSettings $appSettingsPath $form })
+$aboutMenuItem.Add_Click({
+    [System.Windows.Forms.MessageBox]::Show(
+        $form,
+        "Easy Image Converter`r`nVersion $appVersion",
+        'About Easy Image Converter',
+        'OK',
+        'Information') | Out-Null
+})
 
 $wrapLog.Add_CheckedChanged({
     $logBox.WordWrap = $wrapLog.Checked
@@ -287,11 +450,6 @@ $wrapLog.Add_CheckedChanged({
         $logBox.ScrollBars = 'Both'
     }
 })
-
-foreach ($tool in @(@($magickBox, 'magick.exe'), @($avifEncBox, 'avifenc.exe'))) {
-    $resolved = Get-Command $tool[1] -ErrorAction SilentlyContinue
-    if ($resolved) { $tool[0].Text = $resolved.Source }
-}
 
 $inputBox.Add_TextChanged({
     if ($inputBox.Tag.Count -gt 0 -and -not $outputBox.Text) {
@@ -398,8 +556,8 @@ $convertButton.Add_Click({
     $settings = @{
         InputPaths = [string[]]$inputBox.Tag
         OutputDirectory = $outputBox.Text
-        MagickPath = $magickBox.Text
-        AvifEncPath = $avifEncBox.Text
+        MagickPath = $appSettings.MagickPath
+        AvifEncPath = $appSettings.AvifEncPath
         TargetMegapixels = [double]$totalPixels.Value
         KeepRatio = $keepRatio.Checked
         DivisibleBy = [int]$divisibleBy.Value
@@ -430,6 +588,12 @@ $convertButton.Add_Click({
     try {
         if ($inputBox.Tag.Count -eq 0) { throw 'Select at least one input image.' }
         if (-not $outputBox.Text) { throw 'Select an output folder.' }
+        if (-not $appSettings.MagickPath -or -not (Test-Path -LiteralPath $appSettings.MagickPath -PathType Leaf)) {
+            throw 'Configure a valid magick.exe path in Tools > Settings.'
+        }
+        if (-not $appSettings.AvifEncPath -or -not (Test-Path -LiteralPath $appSettings.AvifEncPath -PathType Leaf)) {
+            throw 'Configure a valid avifenc.exe path in Tools > Settings.'
+        }
         if (-not $templateBox.Text.Trim()) { throw 'Enter a filename template.' }
         if (-not $qualityEnabled.Checked -and -not $maximumBytesEnabled.Checked) { throw 'Enable Quality for color, Maximum bytes, or both.' }
         $workerState.Directory = Join-Path ([System.IO.Path]::GetTempPath()) ("EasyImageConverter-GUI-" + [guid]::NewGuid().ToString('N'))

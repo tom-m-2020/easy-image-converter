@@ -17,7 +17,7 @@ A small Windows GUI for repeatable, metadata-aware AVIF conversion with ImageMag
 - Name outputs from a template and choose how existing files are handled.
 - Toggle line wrapping in the live conversion log.
 
-The application does not install or modify external tools. Select `magick.exe` and `avifenc.exe` in the GUI if they are not on `PATH`.
+The application does not install or modify external tools. Configure `magick.exe` and `avifenc.exe` under **Tools > Settings**. Installations on `PATH` are detected automatically when no saved path exists. Tool paths are saved in `%LOCALAPPDATA%\EasyImageConverter\settings.json`.
 
 ## Run
 
@@ -28,6 +28,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\EasyImageConverter.ps1
 ```
 
 `100000` bytes means decimal 100 KB. Use `102400` for 100 KiB.
+
+The menu bar provides **File > Select images**, **File > Exit**, **Tools > Settings**, and **Help > About**. The About dialog reads its version from `app-version.json`; release packaging should use the same value as its version source.
 
 The quality and byte controls have independent enable checkboxes:
 
