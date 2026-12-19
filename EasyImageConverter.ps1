@@ -766,6 +766,7 @@ $alphaPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $alphaPanel.AutoSize = $true
 $removeAlpha = [System.Windows.Forms.CheckBox]::new()
 $removeAlpha.Text = 'Remove alpha over background:'
+$removeAlpha.AutoSize = $true
 $removeAlpha.Checked = $true
 $backgroundBox = [System.Windows.Forms.TextBox]::new()
 $backgroundBox.Text = 'white'
