@@ -32,13 +32,18 @@ try {
         $index++
         try {
             $outputFormat = if ($settings.ContainsKey('OutputFormat')) { [string]$settings.OutputFormat } else { 'Avif' }
-            if ($outputFormat -eq 'Same' -and [System.IO.Path]::GetExtension([string]$inputPath) -ine '.avif') {
-                throw "Same as original does not support '$([System.IO.Path]::GetExtension([string]$inputPath))' input yet. Only AVIF output is currently supported."
+            if ($outputFormat -eq 'Same') {
+                $outputFormat = switch ([System.IO.Path]::GetExtension([string]$inputPath).ToLowerInvariant()) {
+                    '.avif' { 'Avif' }
+                    '.png' { 'Png' }
+                    default { throw "Same as original does not support '$([System.IO.Path]::GetExtension([string]$inputPath))' input yet. Supported original formats are AVIF and PNG." }
+                }
             }
-            if ($outputFormat -notin @('Same', 'Avif')) {
-                throw "Unsupported output format: $outputFormat"
+            switch ($outputFormat) {
+                'Avif' { $conversionOutput = @(Invoke-AvifConversion -Settings $settings -InputPath ([string]$inputPath) -Index $index -Log ${function:Write-ConversionLog}) }
+                'Png' { $conversionOutput = @(Invoke-PngConversion -Settings $settings -InputPath ([string]$inputPath) -Index $index -Log ${function:Write-ConversionLog}) }
+                default { throw "Unsupported output format: $outputFormat" }
             }
-            $conversionOutput = @(Invoke-AvifConversion -Settings $settings -InputPath ([string]$inputPath) -Index $index -Log ${function:Write-ConversionLog})
             if ($conversionOutput.Count -ne 1 -or -not $conversionOutput[0].PSObject.Properties['Skipped']) {
                 throw 'Conversion returned an invalid result.'
             }

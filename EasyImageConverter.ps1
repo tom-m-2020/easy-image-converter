@@ -36,6 +36,11 @@ $appSettings = @{
         Jobs = 'all'
         SharpYuv = $true
     }
+    Png = @{
+        Interlaced = $false
+        CompressionLevel = 9
+        Filter = 'Adaptive'
+    }
 }
 if (Test-Path -LiteralPath $appSettingsPath) {
     try {
@@ -46,6 +51,12 @@ if (Test-Path -LiteralPath $appSettingsPath) {
             foreach ($name in @('QualityEnabled', 'Quality', 'QualitySearchStep', 'MaximumBytesEnabled', 'MaximumBytes', 'Depth', 'Yuv', 'Codec', 'Speed', 'Jobs', 'SharpYuv')) {
                 $property = $savedSettings.Avif.PSObject.Properties[$name]
                 if ($null -ne $property) { $appSettings.Avif[$name] = $property.Value }
+            }
+        }
+        if ($savedSettings.Png) {
+            foreach ($name in @('Interlaced', 'CompressionLevel', 'Filter')) {
+                $property = $savedSettings.Png.PSObject.Properties[$name]
+                if ($null -ne $property) { $appSettings.Png[$name] = $property.Value }
             }
         }
     }
@@ -75,6 +86,11 @@ function Save-AppSettings {
             Speed = [string]$Settings.Avif.Speed
             Jobs = [string]$Settings.Avif.Jobs
             SharpYuv = [bool]$Settings.Avif.SharpYuv
+        }
+        Png = [ordered]@{
+            Interlaced = [bool]$Settings.Png.Interlaced
+            CompressionLevel = [int]$Settings.Png.CompressionLevel
+            Filter = [string]$Settings.Png.Filter
         }
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $SettingsPath -Encoding UTF8
 }
@@ -155,6 +171,7 @@ function Show-SettingsDialog {
                 MagickPath = $newMagickPath
                 AvifEncPath = $newAvifEncPath
                 Avif = $Settings.Avif
+                Png = $Settings.Png
             }
             Save-AppSettings $newSettings $SettingsPath
             $Settings.MagickPath = $newMagickPath
@@ -334,6 +351,7 @@ function Show-AvifSettingsDialog {
                 MagickPath = $Settings.MagickPath
                 AvifEncPath = $Settings.AvifEncPath
                 Avif = $newAvif
+                Png = $Settings.Png
             }
             Save-AppSettings $newSettings $SettingsPath
             $Settings.Avif = $newAvif
@@ -348,6 +366,98 @@ function Show-AvifSettingsDialog {
 
     [void]$avifForm.ShowDialog($Owner)
     $avifForm.Dispose()
+}
+
+function Show-PngSettingsDialog {
+    param([hashtable]$Settings, [string]$SettingsPath, [System.Windows.Forms.IWin32Window]$Owner)
+
+    $pngForm = [System.Windows.Forms.Form]::new()
+    $pngForm.Text = 'PNG settings'
+    $pngForm.StartPosition = 'CenterParent'
+    $pngForm.ClientSize = [System.Drawing.Size]::new(430, 180)
+    $pngForm.FormBorderStyle = 'FixedDialog'
+    $pngForm.MaximizeBox = $false
+    $pngForm.MinimizeBox = $false
+
+    $pngTable = [System.Windows.Forms.TableLayoutPanel]::new()
+    $pngTable.Dock = 'Fill'
+    $pngTable.Padding = [System.Windows.Forms.Padding]::new(12)
+    $pngTable.ColumnCount = 2
+    $pngTable.RowCount = 4
+    $pngTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 140))
+    $pngTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
+    $pngForm.Controls.Add($pngTable)
+
+    $interlaced = [System.Windows.Forms.CheckBox]::new()
+    $interlaced.Text = 'Interlaced (Adam7)'
+    $interlaced.Checked = [bool]$Settings.Png.Interlaced
+    $compressionLevel = [System.Windows.Forms.NumericUpDown]::new()
+    $compressionLevel.Minimum = 0
+    $compressionLevel.Maximum = 9
+    $compressionLevel.Value = [decimal]$Settings.Png.CompressionLevel
+    $compressionLevel.Width = 70
+    $filterBox = [System.Windows.Forms.ComboBox]::new()
+    $filterBox.DropDownStyle = 'DropDownList'
+    [void]$filterBox.Items.AddRange([object[]]@('Adaptive', 'None', 'Sub', 'Up', 'Average', 'Paeth'))
+    $filterBox.SelectedItem = [string]$Settings.Png.Filter
+    if ($filterBox.SelectedIndex -lt 0) { $filterBox.SelectedItem = 'Adaptive' }
+
+    foreach ($item in @(
+        @(0, 'Interlacing', $interlaced),
+        @(1, 'Compression level', $compressionLevel),
+        @(2, 'Filter', $filterBox)
+    )) {
+        $label = [System.Windows.Forms.Label]::new()
+        $label.Text = $item[1]
+        $label.Anchor = 'Left'
+        $label.AutoSize = $true
+        $item[2].Dock = 'Fill'
+        $pngTable.Controls.Add($label, 0, $item[0])
+        $pngTable.Controls.Add($item[2], 1, $item[0])
+    }
+
+    $buttons = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $buttons.FlowDirection = 'RightToLeft'
+    $buttons.Dock = 'Fill'
+    $saveButton = [System.Windows.Forms.Button]::new()
+    $saveButton.Text = 'Save'
+    $saveButton.AutoSize = $true
+    $cancelButton = [System.Windows.Forms.Button]::new()
+    $cancelButton.Text = 'Cancel'
+    $cancelButton.AutoSize = $true
+    $cancelButton.DialogResult = 'Cancel'
+    $buttons.Controls.AddRange(@($cancelButton, $saveButton))
+    $pngTable.Controls.Add($buttons, 0, 3)
+    $pngTable.SetColumnSpan($buttons, 2)
+    $pngForm.AcceptButton = $saveButton
+    $pngForm.CancelButton = $cancelButton
+
+    $saveButton.Add_Click({
+        try {
+            $newPng = @{
+                Interlaced = $interlaced.Checked
+                CompressionLevel = [int]$compressionLevel.Value
+                Filter = [string]$filterBox.SelectedItem
+            }
+            $newSettings = @{
+                MagickPath = $Settings.MagickPath
+                AvifEncPath = $Settings.AvifEncPath
+                Avif = $Settings.Avif
+                Png = $newPng
+            }
+            Save-AppSettings $newSettings $SettingsPath
+            $Settings.Png = $newPng
+            $pngForm.DialogResult = 'OK'
+            $pngForm.Close()
+        }
+        catch {
+            [System.Windows.Forms.MessageBox]::Show(
+                $pngForm, $_.Exception.Message, 'Could not save PNG settings', 'OK', 'Error') | Out-Null
+        }
+    }.GetNewClosure())
+
+    [void]$pngForm.ShowDialog($Owner)
+    $pngForm.Dispose()
 }
 
 $form = [System.Windows.Forms.Form]::new()
@@ -505,7 +615,7 @@ $formatPanel.AutoSize = $true
 $formatPanel.WrapContents = $false
 $formatBox = [System.Windows.Forms.ComboBox]::new()
 $formatBox.DropDownStyle = 'DropDownList'
-[void]$formatBox.Items.AddRange([object[]]@('Same as original', 'AVIF - AVIF'))
+[void]$formatBox.Items.AddRange([object[]]@('Same as original', 'AVIF - AVIF', 'PNG - Portable Network Graphics'))
 $formatBox.SelectedItem = 'AVIF - AVIF'
 $formatBox.Width = 260
 $formatSettingsButton = [System.Windows.Forms.Button]::new()
@@ -626,7 +736,17 @@ $keepRatio.Add_CheckedChanged({
 })
 $divisibleLabel.Enabled = $false
 $divisibleBy.Enabled = $false
-$formatSettingsButton.Add_Click({ Show-AvifSettingsDialog $appSettings $appSettingsPath $form })
+$formatSettingsButton.Add_Click({
+    switch ([string]$formatBox.SelectedItem) {
+        'AVIF - AVIF' { Show-AvifSettingsDialog $appSettings $appSettingsPath $form }
+        'PNG - Portable Network Graphics' { Show-PngSettingsDialog $appSettings $appSettingsPath $form }
+        default {
+            [System.Windows.Forms.MessageBox]::Show(
+                $form, 'Select a specific format to edit its saved settings.',
+                'Format settings', 'OK', 'Information') | Out-Null
+        }
+    }
+})
 
 $openOutputButton.Add_Click({
     if ($outputBox.Text -and (Test-Path -LiteralPath $outputBox.Text)) { Start-Process explorer.exe $outputBox.Text }
@@ -710,7 +830,11 @@ $convertButton.Add_Click({
     $settings = @{
         InputPaths = [string[]]$inputBox.Tag
         OutputDirectory = $outputBox.Text
-        OutputFormat = if ([string]$formatBox.SelectedItem -eq 'Same as original') { 'Same' } else { 'Avif' }
+        OutputFormat = switch ([string]$formatBox.SelectedItem) {
+            'Same as original' { 'Same' }
+            'PNG - Portable Network Graphics' { 'Png' }
+            default { 'Avif' }
+        }
         MagickPath = $appSettings.MagickPath
         AvifEncPath = $appSettings.AvifEncPath
         TargetMegapixels = [double]$totalPixels.Value
@@ -731,6 +855,9 @@ $convertButton.Add_Click({
         Speed = [string]$appSettings.Avif.Speed
         Jobs = [string]$appSettings.Avif.Jobs
         SharpYuv = [bool]$appSettings.Avif.SharpYuv
+        PngInterlaced = [bool]$appSettings.Png.Interlaced
+        PngCompressionLevel = [int]$appSettings.Png.CompressionLevel
+        PngFilter = [string]$appSettings.Png.Filter
         RemoveAlpha = $removeAlpha.Checked
         BackgroundColor = $backgroundBox.Text
         PreserveIcc = $metadataControls.Icc.Checked
@@ -746,21 +873,23 @@ $convertButton.Add_Click({
         if (-not $appSettings.MagickPath -or -not (Test-Path -LiteralPath $appSettings.MagickPath -PathType Leaf)) {
             throw 'Configure a valid magick.exe path in Tools > Settings.'
         }
-        if (-not $appSettings.AvifEncPath -or -not (Test-Path -LiteralPath $appSettings.AvifEncPath -PathType Leaf)) {
-            throw 'Configure a valid avifenc.exe path in Tools > Settings.'
-        }
+        $needsAvif = ([string]$formatBox.SelectedItem -eq 'AVIF - AVIF')
         if ([string]$formatBox.SelectedItem -eq 'Same as original') {
-            $unsupportedInputs = @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -ine '.avif' })
+            $unsupportedInputs = @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -inotmatch '^\.(avif|png)$' })
             if ($unsupportedInputs.Count -gt 0) {
                 $unsupportedFormats = @($unsupportedInputs | ForEach-Object {
                     $extension = [System.IO.Path]::GetExtension($_)
                     if ($extension) { $extension.ToLowerInvariant() } else { '(no extension)' }
                 } | Sort-Object -Unique)
-                throw "Same as original is not available for: $($unsupportedFormats -join ', '). Only AVIF output is currently supported."
+                throw "Same as original is not available for: $($unsupportedFormats -join ', '). Supported original formats are AVIF and PNG."
             }
+            $needsAvif = @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -ieq '.avif' }).Count -gt 0
+        }
+        if ($needsAvif -and (-not $appSettings.AvifEncPath -or -not (Test-Path -LiteralPath $appSettings.AvifEncPath -PathType Leaf))) {
+            throw 'Configure a valid avifenc.exe path in Tools > Settings.'
         }
         if (-not $templateBox.Text.Trim()) { throw 'Enter a filename template.' }
-        if (-not [bool]$appSettings.Avif.QualityEnabled -and -not [bool]$appSettings.Avif.MaximumBytesEnabled) {
+        if ($needsAvif -and -not [bool]$appSettings.Avif.QualityEnabled -and -not [bool]$appSettings.Avif.MaximumBytesEnabled) {
             throw 'Click Settings next to Format and enable Quality for color, Maximum bytes, or both.'
         }
         $workerState.Directory = Join-Path ([System.IO.Path]::GetTempPath()) ("EasyImageConverter-GUI-" + [guid]::NewGuid().ToString('N'))

@@ -15,7 +15,7 @@ A small Windows GUI for repeatable, metadata-aware AVIF conversion with ImageMag
 - Encode 8-, 10-, or 12-bit AVIF with explicit codec, speed, jobs, YUV, and SharpYUV settings.
 - Encode once at a selected color quality, enforce a strict complete-file byte limit, or combine both policies.
 - Name outputs from a template and choose how existing files are handled.
-- Choose explicit AVIF output or Same as original. Same as original currently accepts AVIF inputs only because AVIF is the only implemented output codec.
+- Choose explicit AVIF or PNG output, or Same as original for AVIF and PNG inputs.
 - Toggle line wrapping in the live conversion log.
 
 The application does not install or modify external tools. Configure `magick.exe` and `avifenc.exe` under **Tools > Settings**. Installations on `PATH` are detected automatically when no saved path exists. Tool paths are saved in `%LOCALAPPDATA%\EasyImageConverter\settings.json`.
@@ -32,7 +32,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\EasyImageConverter.ps1
 
 The menu bar provides **File > Select images**, **File > Exit**, **Tools > Settings**, and **Help > About**. The About dialog reads its version from `app-version.json`; release packaging should use the same value as its version source.
 
-AVIF quality, byte limit, depth, YUV, codec, speed, worker jobs, and SharpYUV controls are stored under the **Format** row's **Settings** button. These saved settings are applied whenever AVIF is selected explicitly or resolved through Same as original. Resizing always requires re-encoding the resulting pixels; Same as original preserves the file format, not the original compressed byte stream.
+AVIF quality, byte limit, depth, YUV, codec, speed, worker jobs, and SharpYUV controls are stored under the **Format** row's **Settings** button. PNG settings provide Adam7 interlacing, zlib compression level 0-9, and Adaptive, None, Sub, Up, Average, or Paeth filtering. These saved settings are applied whenever their format is selected explicitly or resolved through Same as original. Resizing always requires re-encoding the resulting pixels; Same as original preserves the file format, not the original compressed byte stream.
+
+PNG compression remains lossless at every compression level and filter setting. Higher compression levels generally trade more encoding time for a smaller file. PNG filters transform scanline values before zlib compression without changing the decoded pixels; Adaptive lets the encoder choose a filter rather than forcing one filter for every row.
 
 The quality and byte controls have independent enable checkboxes:
 
@@ -67,4 +69,5 @@ Run the dependency-free core tests with:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Core.Tests.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\QualityPolicy.Tests.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\FormatDispatch.Tests.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\PngEncoding.Tests.ps1
 ```

@@ -150,7 +150,8 @@ function Get-SafeOutputName {
         [Parameter(Mandatory)][string]$InputPath,
         [Parameter(Mandatory)][int]$Index,
         [Parameter(Mandatory)][int]$Width,
-        [Parameter(Mandatory)][int]$Height
+        [Parameter(Mandatory)][int]$Height,
+        [string]$OutputExtension = '.avif'
     )
 
     $source = Get-Item -LiteralPath $InputPath
@@ -168,7 +169,8 @@ function Get-SafeOutputName {
     foreach ($character in [System.IO.Path]::GetInvalidFileNameChars()) { $name = $name.Replace([string]$character, '_') }
     $name = $name.Trim().TrimEnd('.')
     if (-not $name) { throw 'The filename template produced an empty filename.' }
-    return $name + '.avif'
+    if (-not $OutputExtension.StartsWith('.')) { $OutputExtension = '.' + $OutputExtension }
+    return $name + $OutputExtension.ToLowerInvariant()
 }
 
 function Resolve-OutputPath {
@@ -188,6 +190,93 @@ function Resolve-OutputPath {
             }
         }
         default { throw "Unknown collision policy: $CollisionPolicy" }
+    }
+}
+
+function Invoke-PngConversion {
+    param(
+        [Parameter(Mandatory)][hashtable]$Settings,
+        [Parameter(Mandatory)][string]$InputPath,
+        [Parameter(Mandatory)][int]$Index,
+        [scriptblock]$Log = { param($Message) }
+    )
+
+    $inputPath = [System.IO.Path]::GetFullPath($InputPath)
+    if (-not (Test-Path -LiteralPath $inputPath -PathType Leaf)) {
+        throw "Input image not found: $inputPath"
+    }
+
+    $outputDirectory = [System.IO.Path]::GetFullPath([string]$Settings.OutputDirectory)
+    [System.IO.Directory]::CreateDirectory($outputDirectory) | Out-Null
+    $sourceDimensions = Get-ImageDimensions -MagickPath $Settings.MagickPath -InputPath $inputPath -Log $Log
+    $targetPixels = [int64][math]::Round([double]$Settings.TargetMegapixels * 1048576)
+    $sourcePixels = [int64]$sourceDimensions.Width * $sourceDimensions.Height
+    switch ([string]$Settings.ResizeCondition) {
+        'Always' { }
+        'Reduce only' { if ($sourcePixels -le $targetPixels) { $targetPixels = 0 } }
+        'Enlarge only' { if ($sourcePixels -ge $targetPixels) { $targetPixels = 0 } }
+        default { throw "Unknown Enlarge / Reduce mode: $($Settings.ResizeCondition)" }
+    }
+    $dimensions = Get-TargetDimensions -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetPixels $targetPixels -KeepRatio ([bool]$Settings.KeepRatio) -DivisibleBy ([int]$Settings.DivisibleBy)
+    $fileName = Get-SafeOutputName -Template ([string]$Settings.FilenameTemplate) -InputPath $inputPath -Index $Index -Width $dimensions.Width -Height $dimensions.Height -OutputExtension '.png'
+    $outputPath = Resolve-OutputPath -OutputDirectory $outputDirectory -FileName $fileName -CollisionPolicy ([string]$Settings.CollisionPolicy)
+    if (-not $outputPath) {
+        & $Log "Skipped existing output: $fileName"
+        return [pscustomobject]@{ Skipped = $true; Failed = $false; InputPath = $inputPath; OutputPath = $null; Width = $dimensions.Width; Height = $dimensions.Height }
+    }
+
+    $filterValues = @{ Adaptive = 5; None = 0; Sub = 1; Up = 2; Average = 3; Paeth = 4 }
+    $pngFilter = [string]$Settings.PngFilter
+    if (-not $filterValues.ContainsKey($pngFilter)) { throw "Unknown PNG filter: $pngFilter" }
+    $compressionLevel = [int]$Settings.PngCompressionLevel
+    if ($compressionLevel -lt 0 -or $compressionLevel -gt 9) { throw 'PNG compression level must be between 0 and 9.' }
+
+    $temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("EasyImageConverter-" + [guid]::NewGuid().ToString('N'))
+    [System.IO.Directory]::CreateDirectory($temporaryDirectory) | Out-Null
+    try {
+        & $Log "[$Index] $inputPath -> $outputPath ($($dimensions.Width)x$($dimensions.Height))"
+        $profilePaths = @()
+        foreach ($profile in @(@('PreserveIcc', 'icc'), @('PreserveExif', 'exif'), @('PreserveXmp', 'xmp'))) {
+            if ([bool]$Settings[$profile[0]] -and (Test-ImageHasProfile -MagickPath $Settings.MagickPath -InputPath $inputPath -ProfileName $profile[1] -Log $Log)) {
+                $profilePath = Join-Path $temporaryDirectory ("metadata." + $profile[1])
+                Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments @($inputPath, ($profile[1] + ':' + $profilePath)) -Log $Log
+                $profilePaths += $profilePath
+            }
+        }
+
+        $textFields = @{}
+        foreach ($field in @(@('PreserveParameters', 'parameters'), @('PreservePrompt', 'prompt'), @('PreserveWorkflow', 'workflow'))) {
+            if ([bool]$Settings[$field[0]]) {
+                $value = Get-ImageTextProperty -MagickPath $Settings.MagickPath -InputPath $inputPath -Name $field[1] -Log $Log
+                if ($null -ne $value) { $textFields[$field[1]] = $value }
+            }
+        }
+
+        $candidatePath = Join-Path $temporaryDirectory 'candidate.png'
+        $arguments = @($inputPath, '-filter', [string]$Settings.ResizeFilter)
+        if ($targetPixels -gt 0) { $arguments += @('-resize', "$($dimensions.Width)x$($dimensions.Height)!") }
+        if ([bool]$Settings.RemoveAlpha) {
+            $arguments += @('-background', [string]$Settings.BackgroundColor, '-alpha', 'remove', '-alpha', 'off')
+        }
+        $arguments += '-strip'
+        foreach ($profilePath in $profilePaths) { $arguments += @('-profile', $profilePath) }
+        foreach ($name in $textFields.Keys) { $arguments += @('-set', $name, [string]$textFields[$name]) }
+        $arguments += @(
+            '-interlace', $(if ([bool]$Settings.PngInterlaced) { 'PNG' } else { 'None' }),
+            '-define', "png:compression-level=$compressionLevel",
+            '-define', "png:compression-filter=$($filterValues[$pngFilter])",
+            $candidatePath
+        )
+        Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments $arguments -Log $Log
+        Copy-Item -LiteralPath $candidatePath -Destination $outputPath -Force
+        $bytes = (Get-Item -LiteralPath $outputPath).Length
+        & $Log "Wrote PNG: $outputPath ($bytes bytes)."
+        return [pscustomobject]@{ Skipped = $false; Failed = $false; InputPath = $inputPath; Bytes = $bytes; OutputPath = $outputPath; Width = $dimensions.Width; Height = $dimensions.Height }
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporaryDirectory) {
+            Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force
+        }
     }
 }
 
