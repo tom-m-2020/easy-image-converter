@@ -31,7 +31,8 @@ try {
     [System.IO.File]::WriteAllBytes($inputPath, [byte[]]::new(1))
     $settings = @{
         OutputDirectory = $testDirectory; MagickPath = 'fake-magick'; AvifEncPath = 'fake-avifenc'
-        TargetMegapixels = 0; KeepRatio = $false; DivisibleBy = 1; ResizeCondition = 'Always'; ResizeFilter = 'Lanczos'
+        TargetSizeMode = 'Width x Height'; TargetMegapixels = 1; TargetWidth = 100; TargetHeight = 100; TargetLength = 100
+        AspectHandling = 'Stretch'; DivisibleEnabled = $false; DivisibleBy = 1; ResizeCondition = 'Always'; ResizeFilter = 'Lanczos'
         FilenameTemplate = '{Filename}_{Index}'; CollisionPolicy = 'Overwrite'
         QualityEnabled = $true; Quality = 60; QualitySearchStep = 5; MaximumBytesEnabled = $true; MaximumBytes = 8000
         Depth = '10'; Yuv = '420'; Codec = 'aom'; Speed = '0'; Jobs = 'all'; SharpYuv = $true
@@ -77,6 +78,7 @@ try {
 
     $settings.QualityEnabled = $true
     $settings.MaximumBytesEnabled = $false
+    $settings.TargetSizeMode = 'Megapixels'
     $settings.TargetMegapixels = 1
     $settings.ResizeCondition = 'Reduce only'
     $result = Invoke-AvifConversion -Settings $settings -InputPath $inputPath -Index 1

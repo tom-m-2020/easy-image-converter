@@ -5,8 +5,8 @@ A small Windows GUI for repeatable, metadata-aware AVIF, PNG, and WebP conversio
 ## Current workflow
 
 - Select and convert multiple images in one batch.
-- Resize once from each source image using a floating-point MP target where 1 MP is 1,048,576 pixels.
-- Preserve the source aspect ratio to the nearest representable integer-pixel dimensions, or round each dimension to a configurable multiple.
+- Resize once from each source image using Megapixels, Width x Height, Width, Height, Longest side, or Shortest side targets.
+- Place the source into the calculated frame by stretching, center-cropping, or padding while optionally rounding both frame dimensions to a configurable multiple.
 - Apply the target resize always, only when reducing, or only when enlarging.
 - Choose Lanczos, Mitchell, Catrom, Triangle, Point, or Box resampling.
 - Optionally remove alpha against an explicit background color.
@@ -49,7 +49,11 @@ The combined-mode search step defaults to 5 and accepts values from 1 through 10
 
 Filename templates support `{Filename}`, `{Extension}`, `{Index}`, `{Width}`, `{Height}`, `{MP}`, and `{ParentFolder}`. The AVIF extension is added automatically.
 
-Keep ratio mode scales both source dimensions by the same factor and rounds them to the nearest whole pixels. This reaches the requested MP target closely, but exact rational equality is impossible for many resized integer dimensions. When Keep ratio is off, each dimension is rounded with `round(dimension / DivisibleBy) * DivisibleBy`.
+Megapixels mode defines 1 MP as 1,048,576 pixels and derives a source-proportional frame near that area. Width and Height derive the unspecified dimension from each source ratio. Longest side and Shortest side scale the corresponding source dimension to the requested length. Width x Height creates an explicit fixed frame for every image in the batch.
+
+Aspect handling controls how pixels enter the final frame: Stretch resizes directly and may distort the image; Crop preserves the source proportion, covers the frame, and crops excess pixels from the center; Pad preserves the source proportion, fits inside the frame, and fills the remaining canvas with the Background / pad color. Optional divisibility rounds both final frame dimensions with `round(dimension / DivisibleBy) * DivisibleBy` before aspect handling.
+
+In Width x Height mode, Lock width/height ratio is a UI value lock rather than an encoding policy. The first selected image initializes the two fields. Enabling the lock captures the displayed target ratio, after which editing either dimension recalculates the other. Crop, Pad, or Stretch still determines how every batch source is placed into that shared frame.
 
 Enlarge / Reduce controls whether the MP resize is applied: Always permits either direction, Reduce only leaves sources at or below the target unchanged, and Enlarge only leaves sources at or above the target unchanged.
 

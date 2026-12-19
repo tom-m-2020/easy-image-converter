@@ -22,7 +22,8 @@ try {
     [System.IO.File]::WriteAllBytes($inputPath, [byte[]]::new(1))
     $settings = @{
         OutputDirectory = $testDirectory; MagickPath = 'fake-magick'
-        TargetMegapixels = 0; KeepRatio = $true; DivisibleBy = 1; ResizeCondition = 'Always'; ResizeFilter = 'Lanczos'
+        TargetSizeMode = 'Width x Height'; TargetMegapixels = 1; TargetWidth = 200; TargetHeight = 100; TargetLength = 100
+        AspectHandling = 'Stretch'; DivisibleEnabled = $false; DivisibleBy = 1; ResizeCondition = 'Always'; ResizeFilter = 'Lanczos'
         FilenameTemplate = '{Filename}_{Index}'; CollisionPolicy = 'Overwrite'
         RemoveAlpha = $false; BackgroundColor = 'white'
         PreserveIcc = $false; PreserveExif = $false; PreserveXmp = $false
@@ -44,6 +45,20 @@ try {
     Assert-Contains $script:lastArguments 'None' 'PNG non-interlaced value.'
     Assert-Contains $script:lastArguments 'png:compression-level=0' 'PNG zero compression level.'
     Assert-Contains $script:lastArguments 'png:compression-filter=5' 'PNG adaptive filter mapping.'
+
+    $settings.TargetWidth = 100
+    $settings.TargetHeight = 100
+    $settings.AspectHandling = 'Crop'
+    $result = Invoke-PngConversion -Settings $settings -InputPath $inputPath -Index 3
+    Assert-Contains $script:lastArguments '100x100^' 'Centered crop resize geometry.'
+    Assert-Contains $script:lastArguments '-extent' 'Centered crop extent.'
+
+    $settings.AspectHandling = 'Pad'
+    $settings.BackgroundColor = 'black'
+    $result = Invoke-PngConversion -Settings $settings -InputPath $inputPath -Index 4
+    Assert-Contains $script:lastArguments '100x100' 'Pad resize geometry.'
+    Assert-Contains $script:lastArguments 'black' 'Pad background color.'
+    Assert-Contains $script:lastArguments '-extent' 'Pad extent.'
 
     Write-Output 'PNG encoding tests passed.'
 }

@@ -50,32 +50,108 @@ function Invoke-NativeTool {
     }
 }
 
-function Get-TargetDimensions {
+function Get-ResizePlan {
     param(
         [Parameter(Mandatory)][int]$SourceWidth,
         [Parameter(Mandatory)][int]$SourceHeight,
-        [Parameter(Mandatory)][int64]$TargetPixels,
-        [Parameter(Mandatory)][bool]$KeepRatio,
+        [Parameter(Mandatory)][string]$TargetSizeMode,
+        [Parameter(Mandatory)][double]$TargetMegapixels,
+        [Parameter(Mandatory)][int]$TargetWidth,
+        [Parameter(Mandatory)][int]$TargetHeight,
+        [Parameter(Mandatory)][int]$TargetLength,
+        [Parameter(Mandatory)][bool]$DivisibleEnabled,
         [Parameter(Mandatory)][int]$DivisibleBy
     )
 
     if ($SourceWidth -lt 1 -or $SourceHeight -lt 1) { throw 'Source dimensions must be positive.' }
-    if ($TargetPixels -le 0) {
-        return [pscustomobject]@{ Width = $SourceWidth; Height = $SourceHeight }
-    }
-
-    $scale = [math]::Sqrt($TargetPixels / ([double]$SourceWidth * $SourceHeight))
-    if ($KeepRatio) {
-        return [pscustomobject]@{
-            Width = [math]::Max(1, [int][math]::Round($SourceWidth * $scale))
-            Height = [math]::Max(1, [int][math]::Round($SourceHeight * $scale))
+    switch ($TargetSizeMode) {
+        'Megapixels' {
+            if ($TargetMegapixels -le 0) { throw 'Target megapixels must be positive.' }
+            $targetPixels = $TargetMegapixels * 1048576
+            $scale = [math]::Sqrt($targetPixels / ([double]$SourceWidth * $SourceHeight))
+            $width = [math]::Max(1, [int][math]::Round($SourceWidth * $scale, [MidpointRounding]::AwayFromZero))
+            $height = [math]::Max(1, [int][math]::Round($SourceHeight * $scale, [MidpointRounding]::AwayFromZero))
         }
+        'Width x Height' {
+            if ($TargetWidth -lt 1 -or $TargetHeight -lt 1) { throw 'Target width and height must be positive.' }
+            $width = $TargetWidth
+            $height = $TargetHeight
+        }
+        'Width' {
+            if ($TargetWidth -lt 1) { throw 'Target width must be positive.' }
+            $width = $TargetWidth
+            $height = [math]::Max(1, [int][math]::Round($SourceHeight * ($TargetWidth / [double]$SourceWidth), [MidpointRounding]::AwayFromZero))
+        }
+        'Height' {
+            if ($TargetHeight -lt 1) { throw 'Target height must be positive.' }
+            $height = $TargetHeight
+            $width = [math]::Max(1, [int][math]::Round($SourceWidth * ($TargetHeight / [double]$SourceHeight), [MidpointRounding]::AwayFromZero))
+        }
+        'Longest side' {
+            if ($TargetLength -lt 1) { throw 'Target longest side must be positive.' }
+            $scale = $TargetLength / [double][math]::Max($SourceWidth, $SourceHeight)
+            $width = [math]::Max(1, [int][math]::Round($SourceWidth * $scale, [MidpointRounding]::AwayFromZero))
+            $height = [math]::Max(1, [int][math]::Round($SourceHeight * $scale, [MidpointRounding]::AwayFromZero))
+        }
+        'Shortest side' {
+            if ($TargetLength -lt 1) { throw 'Target shortest side must be positive.' }
+            $scale = $TargetLength / [double][math]::Min($SourceWidth, $SourceHeight)
+            $width = [math]::Max(1, [int][math]::Round($SourceWidth * $scale, [MidpointRounding]::AwayFromZero))
+            $height = [math]::Max(1, [int][math]::Round($SourceHeight * $scale, [MidpointRounding]::AwayFromZero))
+        }
+        default { throw "Unknown target size mode: $TargetSizeMode" }
     }
 
-    $step = [math]::Max(1, $DivisibleBy)
-    $width = [math]::Max($step, [int][math]::Round(($SourceWidth * $scale) / $step) * $step)
-    $height = [math]::Max($step, [int][math]::Round(($SourceHeight * $scale) / $step) * $step)
+    if ($DivisibleEnabled) {
+        $step = [math]::Max(1, $DivisibleBy)
+        $width = [math]::Max($step, [int][math]::Round($width / $step) * $step)
+        $height = [math]::Max($step, [int][math]::Round($height / $step) * $step)
+    }
     return [pscustomobject]@{ Width = $width; Height = $height }
+}
+
+function Add-ResizeArguments {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.ArrayList]$Arguments,
+        [Parameter(Mandatory)][string]$AspectHandling,
+        [Parameter(Mandatory)][int]$Width,
+        [Parameter(Mandatory)][int]$Height,
+        [Parameter(Mandatory)][string]$BackgroundColor
+    )
+
+    $geometry = "${Width}x${Height}"
+    switch ($AspectHandling) {
+        'Stretch' { [void]$Arguments.AddRange([object[]]@('-resize', "$geometry!")) }
+        'Crop' { [void]$Arguments.AddRange([object[]]@('-resize', "$geometry^", '-gravity', 'center', '-extent', $geometry)) }
+        'Pad' { [void]$Arguments.AddRange([object[]]@('-resize', $geometry, '-background', $BackgroundColor, '-gravity', 'center', '-extent', $geometry)) }
+        default { throw "Unknown aspect handling: $AspectHandling" }
+    }
+}
+
+function Test-ResizeAllowed {
+    param(
+        [Parameter(Mandatory)][int]$SourceWidth,
+        [Parameter(Mandatory)][int]$SourceHeight,
+        [Parameter(Mandatory)][int]$TargetWidth,
+        [Parameter(Mandatory)][int]$TargetHeight,
+        [Parameter(Mandatory)][string]$AspectHandling,
+        [Parameter(Mandatory)][string]$ResizeCondition
+    )
+
+    $widthScale = $TargetWidth / [double]$SourceWidth
+    $heightScale = $TargetHeight / [double]$SourceHeight
+    $scale = switch ($AspectHandling) {
+        'Stretch' { [math]::Sqrt($widthScale * $heightScale) }
+        'Crop' { [math]::Max($widthScale, $heightScale) }
+        'Pad' { [math]::Min($widthScale, $heightScale) }
+        default { throw "Unknown aspect handling: $AspectHandling" }
+    }
+    switch ($ResizeCondition) {
+        'Always' { return $true }
+        'Reduce only' { return ($scale -lt 1) }
+        'Enlarge only' { return ($scale -gt 1) }
+        default { throw "Unknown Enlarge / Reduce mode: $ResizeCondition" }
+    }
 }
 
 function Get-ImageDimensions {
@@ -209,15 +285,9 @@ function Invoke-PngConversion {
     $outputDirectory = [System.IO.Path]::GetFullPath([string]$Settings.OutputDirectory)
     [System.IO.Directory]::CreateDirectory($outputDirectory) | Out-Null
     $sourceDimensions = Get-ImageDimensions -MagickPath $Settings.MagickPath -InputPath $inputPath -Log $Log
-    $targetPixels = [int64][math]::Round([double]$Settings.TargetMegapixels * 1048576)
-    $sourcePixels = [int64]$sourceDimensions.Width * $sourceDimensions.Height
-    switch ([string]$Settings.ResizeCondition) {
-        'Always' { }
-        'Reduce only' { if ($sourcePixels -le $targetPixels) { $targetPixels = 0 } }
-        'Enlarge only' { if ($sourcePixels -ge $targetPixels) { $targetPixels = 0 } }
-        default { throw "Unknown Enlarge / Reduce mode: $($Settings.ResizeCondition)" }
-    }
-    $dimensions = Get-TargetDimensions -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetPixels $targetPixels -KeepRatio ([bool]$Settings.KeepRatio) -DivisibleBy ([int]$Settings.DivisibleBy)
+    $dimensions = Get-ResizePlan -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetSizeMode ([string]$Settings.TargetSizeMode) -TargetMegapixels ([double]$Settings.TargetMegapixels) -TargetWidth ([int]$Settings.TargetWidth) -TargetHeight ([int]$Settings.TargetHeight) -TargetLength ([int]$Settings.TargetLength) -DivisibleEnabled ([bool]$Settings.DivisibleEnabled) -DivisibleBy ([int]$Settings.DivisibleBy)
+    $resizeRequired = Test-ResizeAllowed -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetWidth $dimensions.Width -TargetHeight $dimensions.Height -AspectHandling ([string]$Settings.AspectHandling) -ResizeCondition ([string]$Settings.ResizeCondition)
+    if (-not $resizeRequired) { $dimensions = $sourceDimensions }
     $fileName = Get-SafeOutputName -Template ([string]$Settings.FilenameTemplate) -InputPath $inputPath -Index $Index -Width $dimensions.Width -Height $dimensions.Height -OutputExtension '.png'
     $outputPath = Resolve-OutputPath -OutputDirectory $outputDirectory -FileName $fileName -CollisionPolicy ([string]$Settings.CollisionPolicy)
     if (-not $outputPath) {
@@ -253,8 +323,8 @@ function Invoke-PngConversion {
         }
 
         $candidatePath = Join-Path $temporaryDirectory 'candidate.png'
-        $arguments = @($inputPath, '-filter', [string]$Settings.ResizeFilter)
-        if ($targetPixels -gt 0) { $arguments += @('-resize', "$($dimensions.Width)x$($dimensions.Height)!") }
+        $arguments = [System.Collections.ArrayList]@($inputPath, '-filter', [string]$Settings.ResizeFilter)
+        if ($resizeRequired) { Add-ResizeArguments -Arguments $arguments -AspectHandling ([string]$Settings.AspectHandling) -Width $dimensions.Width -Height $dimensions.Height -BackgroundColor ([string]$Settings.BackgroundColor) }
         if ([bool]$Settings.RemoveAlpha) {
             $arguments += @('-background', [string]$Settings.BackgroundColor, '-alpha', 'remove', '-alpha', 'off')
         }
@@ -294,15 +364,9 @@ function Invoke-WebpConversion {
     $outputDirectory = [System.IO.Path]::GetFullPath([string]$Settings.OutputDirectory)
     [System.IO.Directory]::CreateDirectory($outputDirectory) | Out-Null
     $sourceDimensions = Get-ImageDimensions -MagickPath $Settings.MagickPath -InputPath $inputPath -Log $Log
-    $targetPixels = [int64][math]::Round([double]$Settings.TargetMegapixels * 1048576)
-    $sourcePixels = [int64]$sourceDimensions.Width * $sourceDimensions.Height
-    switch ([string]$Settings.ResizeCondition) {
-        'Always' { }
-        'Reduce only' { if ($sourcePixels -le $targetPixels) { $targetPixels = 0 } }
-        'Enlarge only' { if ($sourcePixels -ge $targetPixels) { $targetPixels = 0 } }
-        default { throw "Unknown Enlarge / Reduce mode: $($Settings.ResizeCondition)" }
-    }
-    $dimensions = Get-TargetDimensions -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetPixels $targetPixels -KeepRatio ([bool]$Settings.KeepRatio) -DivisibleBy ([int]$Settings.DivisibleBy)
+    $dimensions = Get-ResizePlan -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetSizeMode ([string]$Settings.TargetSizeMode) -TargetMegapixels ([double]$Settings.TargetMegapixels) -TargetWidth ([int]$Settings.TargetWidth) -TargetHeight ([int]$Settings.TargetHeight) -TargetLength ([int]$Settings.TargetLength) -DivisibleEnabled ([bool]$Settings.DivisibleEnabled) -DivisibleBy ([int]$Settings.DivisibleBy)
+    $resizeRequired = Test-ResizeAllowed -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetWidth $dimensions.Width -TargetHeight $dimensions.Height -AspectHandling ([string]$Settings.AspectHandling) -ResizeCondition ([string]$Settings.ResizeCondition)
+    if (-not $resizeRequired) { $dimensions = $sourceDimensions }
     $fileName = Get-SafeOutputName -Template ([string]$Settings.FilenameTemplate) -InputPath $inputPath -Index $Index -Width $dimensions.Width -Height $dimensions.Height -OutputExtension '.webp'
     $outputPath = Resolve-OutputPath -OutputDirectory $outputDirectory -FileName $fileName -CollisionPolicy ([string]$Settings.CollisionPolicy)
     if (-not $outputPath) {
@@ -358,8 +422,8 @@ function Invoke-WebpConversion {
         }
 
         $intermediatePath = Join-Path $temporaryDirectory 'intermediate.png'
-        $stageArguments = @($inputPath, '-filter', [string]$Settings.ResizeFilter)
-        if ($targetPixels -gt 0) { $stageArguments += @('-resize', "$($dimensions.Width)x$($dimensions.Height)!") }
+        $stageArguments = [System.Collections.ArrayList]@($inputPath, '-filter', [string]$Settings.ResizeFilter)
+        if ($resizeRequired) { Add-ResizeArguments -Arguments $stageArguments -AspectHandling ([string]$Settings.AspectHandling) -Width $dimensions.Width -Height $dimensions.Height -BackgroundColor ([string]$Settings.BackgroundColor) }
         if ([bool]$Settings.RemoveAlpha) {
             $stageArguments += @('-background', [string]$Settings.BackgroundColor, '-alpha', 'remove', '-alpha', 'off')
         }
@@ -451,19 +515,9 @@ function Invoke-AvifConversion {
     $outputDirectory = [System.IO.Path]::GetFullPath([string]$Settings.OutputDirectory)
     [System.IO.Directory]::CreateDirectory($outputDirectory) | Out-Null
     $sourceDimensions = Get-ImageDimensions -MagickPath $Settings.MagickPath -InputPath $inputPath -Log $Log
-    $targetPixels = [int64][math]::Round([double]$Settings.TargetMegapixels * 1048576)
-    $sourcePixels = [int64]$sourceDimensions.Width * $sourceDimensions.Height
-    switch ([string]$Settings.ResizeCondition) {
-        'Always' { }
-        'Reduce only' {
-            if ($sourcePixels -le $targetPixels) { $targetPixels = 0 }
-        }
-        'Enlarge only' {
-            if ($sourcePixels -ge $targetPixels) { $targetPixels = 0 }
-        }
-        default { throw "Unknown Enlarge / Reduce mode: $($Settings.ResizeCondition)" }
-    }
-    $dimensions = Get-TargetDimensions -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetPixels $targetPixels -KeepRatio ([bool]$Settings.KeepRatio) -DivisibleBy ([int]$Settings.DivisibleBy)
+    $dimensions = Get-ResizePlan -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetSizeMode ([string]$Settings.TargetSizeMode) -TargetMegapixels ([double]$Settings.TargetMegapixels) -TargetWidth ([int]$Settings.TargetWidth) -TargetHeight ([int]$Settings.TargetHeight) -TargetLength ([int]$Settings.TargetLength) -DivisibleEnabled ([bool]$Settings.DivisibleEnabled) -DivisibleBy ([int]$Settings.DivisibleBy)
+    $resizeRequired = Test-ResizeAllowed -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetWidth $dimensions.Width -TargetHeight $dimensions.Height -AspectHandling ([string]$Settings.AspectHandling) -ResizeCondition ([string]$Settings.ResizeCondition)
+    if (-not $resizeRequired) { $dimensions = $sourceDimensions }
     $fileName = Get-SafeOutputName -Template ([string]$Settings.FilenameTemplate) -InputPath $inputPath -Index $Index -Width $dimensions.Width -Height $dimensions.Height
     $outputPath = Resolve-OutputPath -OutputDirectory $outputDirectory -FileName $fileName -CollisionPolicy ([string]$Settings.CollisionPolicy)
     if (-not $outputPath) {
@@ -478,10 +532,8 @@ function Invoke-AvifConversion {
         & $Log "[$Index] $inputPath -> $outputPath ($($dimensions.Width)x$($dimensions.Height))"
         $intermediatePath = Join-Path $temporaryDirectory 'intermediate.png'
 
-        $magickArguments = @($inputPath, '-filter', [string]$Settings.ResizeFilter)
-        if ($targetPixels -gt 0) {
-            $magickArguments += @('-resize', "$($dimensions.Width)x$($dimensions.Height)!")
-        }
+        $magickArguments = [System.Collections.ArrayList]@($inputPath, '-filter', [string]$Settings.ResizeFilter)
+        if ($resizeRequired) { Add-ResizeArguments -Arguments $magickArguments -AspectHandling ([string]$Settings.AspectHandling) -Width $dimensions.Width -Height $dimensions.Height -BackgroundColor ([string]$Settings.BackgroundColor) }
         if ([bool]$Settings.RemoveAlpha) {
             $magickArguments += @('-background', [string]$Settings.BackgroundColor, '-alpha', 'remove', '-alpha', 'off')
         }

@@ -726,30 +726,64 @@ $inputBox.ReadOnly = $true
 $inputBox.Tag = [string[]]@()
 $outputBox = Add-PathRow 1 'Output folder' '' 'Folder'
 
-$totalPixels = [System.Windows.Forms.NumericUpDown]::new()
-$totalPixels.Minimum = 0
-$totalPixels.Maximum = 100000
-$totalPixels.DecimalPlaces = 2
-$totalPixels.Increment = 0.05
-$totalPixels.Value = 1.00
-Add-SettingRow 2 'Target megapixels' $totalPixels
+$targetPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
+$targetPanel.AutoSize = $true
+$targetPanel.WrapContents = $false
+$targetSizeMode = [System.Windows.Forms.ComboBox]::new()
+$targetSizeMode.DropDownStyle = 'DropDownList'
+[void]$targetSizeMode.Items.AddRange([object[]]@('Megapixels', 'Width x Height', 'Width', 'Height', 'Longest side', 'Shortest side'))
+$targetSizeMode.SelectedItem = 'Megapixels'
+$targetSizeMode.Width = 125
+$targetMegapixels = [System.Windows.Forms.NumericUpDown]::new()
+$targetMegapixels.Minimum = 0.01
+$targetMegapixels.Maximum = 100000
+$targetMegapixels.DecimalPlaces = 2
+$targetMegapixels.Increment = 0.05
+$targetMegapixels.Value = 1.00
+$targetMegapixels.Width = 100
+$targetWidthLabel = [System.Windows.Forms.Label]@{ Text = 'Width:'; AutoSize = $true; Margin = [System.Windows.Forms.Padding]::new(8, 7, 2, 0) }
+$targetWidth = [System.Windows.Forms.NumericUpDown]::new()
+$targetWidth.Minimum = 1
+$targetWidth.Maximum = 1000000
+$targetWidth.Value = 1024
+$targetWidth.Width = 100
+$targetHeightLabel = [System.Windows.Forms.Label]@{ Text = 'Height:'; AutoSize = $true; Margin = [System.Windows.Forms.Padding]::new(8, 7, 2, 0) }
+$targetHeight = [System.Windows.Forms.NumericUpDown]::new()
+$targetHeight.Minimum = 1
+$targetHeight.Maximum = 1000000
+$targetHeight.Value = 1024
+$targetHeight.Width = 100
+$targetLength = [System.Windows.Forms.NumericUpDown]::new()
+$targetLength.Minimum = 1
+$targetLength.Maximum = 1000000
+$targetLength.Value = 1024
+$targetLength.Width = 100
+$targetPanel.Controls.AddRange(@($targetSizeMode, $targetMegapixels, $targetWidthLabel, $targetWidth, $targetHeightLabel, $targetHeight, $targetLength))
+Add-SettingRow 2 'Target size' $targetPanel
 
 $dimensionPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $dimensionPanel.AutoSize = $true
-$keepRatio = [System.Windows.Forms.CheckBox]::new()
-$keepRatio.Text = 'Keep ratio'
-$keepRatio.Checked = $true
-$divisibleLabel = [System.Windows.Forms.Label]::new()
-$divisibleLabel.Text = 'Divisible by:'
-$divisibleLabel.AutoSize = $true
-$divisibleLabel.Margin = [System.Windows.Forms.Padding]::new(18, 7, 2, 0)
+$dimensionPanel.WrapContents = $false
+$aspectHandling = [System.Windows.Forms.ComboBox]::new()
+$aspectHandling.DropDownStyle = 'DropDownList'
+[void]$aspectHandling.Items.AddRange([object[]]@('Stretch', 'Crop', 'Pad'))
+$aspectHandling.SelectedItem = 'Pad'
+$aspectHandling.Width = 90
+$lockTargetRatio = [System.Windows.Forms.CheckBox]::new()
+$lockTargetRatio.Text = 'Lock width/height ratio'
+$lockTargetRatio.AutoSize = $true
+$lockTargetRatio.Margin = [System.Windows.Forms.Padding]::new(16, 5, 0, 0)
+$divisibleEnabled = [System.Windows.Forms.CheckBox]::new()
+$divisibleEnabled.Text = 'Divisible by:'
+$divisibleEnabled.AutoSize = $true
+$divisibleEnabled.Margin = [System.Windows.Forms.Padding]::new(16, 5, 0, 0)
 $divisibleBy = [System.Windows.Forms.NumericUpDown]::new()
 $divisibleBy.Minimum = 1
 $divisibleBy.Maximum = 65536
 $divisibleBy.Value = 8
 $divisibleBy.Width = 80
-$dimensionPanel.Controls.AddRange(@($keepRatio, $divisibleLabel, $divisibleBy))
-Add-SettingRow 3 'Dimensions' $dimensionPanel
+$dimensionPanel.Controls.AddRange(@($aspectHandling, $lockTargetRatio, $divisibleEnabled, $divisibleBy))
+Add-SettingRow 3 'Aspect handling' $dimensionPanel
 
 $resizeFilter = [System.Windows.Forms.ComboBox]::new()
 $resizeFilter.DropDownStyle = 'DropDownList'
@@ -765,14 +799,14 @@ Add-SettingRow 5 'Scaling method' $resizeFilter
 $alphaPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $alphaPanel.AutoSize = $true
 $removeAlpha = [System.Windows.Forms.CheckBox]::new()
-$removeAlpha.Text = 'Remove alpha over background:'
+$removeAlpha.Text = 'Remove alpha'
 $removeAlpha.AutoSize = $true
 $removeAlpha.Checked = $true
+$backgroundLabel = [System.Windows.Forms.Label]@{ Text = 'Background / pad color:'; AutoSize = $true; Margin = [System.Windows.Forms.Padding]::new(16, 7, 2, 0) }
 $backgroundBox = [System.Windows.Forms.TextBox]::new()
 $backgroundBox.Text = 'white'
 $backgroundBox.Width = 160
-$alphaPanel.Controls.Add($removeAlpha)
-$alphaPanel.Controls.Add($backgroundBox)
+$alphaPanel.Controls.AddRange(@($removeAlpha, $backgroundLabel, $backgroundBox))
 Add-SettingRow 6 'Alpha' $alphaPanel
 
 $metadataPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
@@ -910,18 +944,70 @@ $wrapLog.Add_CheckedChanged({
     }
 })
 
+$targetState = @{ Updating = $false; Ratio = 1.0; InitializedPath = '' }
+$initializeTargetDimensions = {
+    if ([string]$targetSizeMode.SelectedItem -ne 'Width x Height' -or $inputBox.Tag.Count -eq 0) { return }
+    $sourcePath = [string]$inputBox.Tag[0]
+    if ($targetState.InitializedPath -eq $sourcePath) { return }
+    if (-not $appSettings.MagickPath -or -not (Test-Path -LiteralPath $appSettings.MagickPath -PathType Leaf)) { return }
+    try {
+        $sourceDimensions = Get-ImageDimensions -MagickPath $appSettings.MagickPath -InputPath $sourcePath -Log { param($Message) }
+        $targetState.Updating = $true
+        $targetWidth.Value = [decimal][math]::Min([int]$targetWidth.Maximum, $sourceDimensions.Width)
+        $targetHeight.Value = [decimal][math]::Min([int]$targetHeight.Maximum, $sourceDimensions.Height)
+        $targetState.Ratio = $targetWidth.Value / [double]$targetHeight.Value
+        $targetState.InitializedPath = $sourcePath
+    }
+    catch {
+        $statusLabel.Text = "Could not initialize target dimensions: $($_.Exception.Message)"
+    }
+    finally { $targetState.Updating = $false }
+}
+
+$updateTargetControls = {
+    $mode = [string]$targetSizeMode.SelectedItem
+    $targetMegapixels.Visible = ($mode -eq 'Megapixels')
+    $targetWidthLabel.Visible = ($mode -eq 'Width x Height' -or $mode -eq 'Width')
+    $targetWidth.Visible = $targetWidthLabel.Visible
+    $targetHeightLabel.Visible = ($mode -eq 'Width x Height' -or $mode -eq 'Height')
+    $targetHeight.Visible = $targetHeightLabel.Visible
+    $targetLength.Visible = ($mode -eq 'Longest side' -or $mode -eq 'Shortest side')
+    $lockTargetRatio.Enabled = ($mode -eq 'Width x Height')
+    if ($mode -eq 'Width x Height') { & $initializeTargetDimensions }
+}
+$targetSizeMode.Add_SelectedIndexChanged($updateTargetControls)
+$lockTargetRatio.Add_CheckedChanged({
+    if ($lockTargetRatio.Checked) { $targetState.Ratio = $targetWidth.Value / [double]$targetHeight.Value }
+})
+$targetWidth.Add_ValueChanged({
+    if ($targetState.Updating -or -not $lockTargetRatio.Checked -or [string]$targetSizeMode.SelectedItem -ne 'Width x Height') { return }
+    $targetState.Updating = $true
+    try {
+        $newHeight = [math]::Max(1, [math]::Round($targetWidth.Value / $targetState.Ratio))
+        $targetHeight.Value = [decimal][math]::Min([int]$targetHeight.Maximum, $newHeight)
+    }
+    finally { $targetState.Updating = $false }
+})
+$targetHeight.Add_ValueChanged({
+    if ($targetState.Updating -or -not $lockTargetRatio.Checked -or [string]$targetSizeMode.SelectedItem -ne 'Width x Height') { return }
+    $targetState.Updating = $true
+    try {
+        $newWidth = [math]::Max(1, [math]::Round($targetHeight.Value * $targetState.Ratio))
+        $targetWidth.Value = [decimal][math]::Min([int]$targetWidth.Maximum, $newWidth)
+    }
+    finally { $targetState.Updating = $false }
+})
+$divisibleBy.Enabled = $divisibleEnabled.Checked
+$divisibleEnabled.Add_CheckedChanged({ $divisibleBy.Enabled = $divisibleEnabled.Checked })
+& $updateTargetControls
+
 $inputBox.Add_TextChanged({
     if ($inputBox.Tag.Count -gt 0 -and -not $outputBox.Text) {
         $outputBox.Text = [System.IO.Path]::GetDirectoryName($inputBox.Tag[0])
     }
+    $targetState.InitializedPath = ''
+    & $initializeTargetDimensions
 })
-
-$keepRatio.Add_CheckedChanged({
-    $divisibleLabel.Enabled = -not $keepRatio.Checked
-    $divisibleBy.Enabled = -not $keepRatio.Checked
-})
-$divisibleLabel.Enabled = $false
-$divisibleBy.Enabled = $false
 $formatSettingsButton.Add_Click({
     switch ([string]$formatBox.SelectedItem) {
         'AVIF - AVIF' { Show-AvifSettingsDialog $appSettings $appSettingsPath $form }
@@ -1025,8 +1111,13 @@ $convertButton.Add_Click({
         }
         MagickPath = $appSettings.MagickPath
         AvifEncPath = $appSettings.AvifEncPath
-        TargetMegapixels = [double]$totalPixels.Value
-        KeepRatio = $keepRatio.Checked
+        TargetSizeMode = [string]$targetSizeMode.SelectedItem
+        TargetMegapixels = [double]$targetMegapixels.Value
+        TargetWidth = [int]$targetWidth.Value
+        TargetHeight = [int]$targetHeight.Value
+        TargetLength = [int]$targetLength.Value
+        AspectHandling = [string]$aspectHandling.SelectedItem
+        DivisibleEnabled = $divisibleEnabled.Checked
         DivisibleBy = [int]$divisibleBy.Value
         ResizeCondition = [string]$resizeCondition.SelectedItem
         ResizeFilter = [string]$resizeFilter.SelectedItem

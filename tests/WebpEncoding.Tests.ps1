@@ -28,7 +28,8 @@ try {
     [System.IO.File]::WriteAllBytes($inputPath, [byte[]]::new(1))
     $settings = @{
         OutputDirectory = $testDirectory; MagickPath = 'fake-magick'
-        TargetMegapixels = 0; KeepRatio = $true; DivisibleBy = 1; ResizeCondition = 'Always'; ResizeFilter = 'Lanczos'
+        TargetSizeMode = 'Width x Height'; TargetMegapixels = 1; TargetWidth = 200; TargetHeight = 100; TargetLength = 100
+        AspectHandling = 'Stretch'; DivisibleEnabled = $false; DivisibleBy = 1; ResizeCondition = 'Always'; ResizeFilter = 'Lanczos'
         FilenameTemplate = '{Filename}_{Index}'; CollisionPolicy = 'Overwrite'
         RemoveAlpha = $false; BackgroundColor = 'white'
         PreserveIcc = $false; PreserveExif = $false; PreserveXmp = $false
