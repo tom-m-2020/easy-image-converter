@@ -250,8 +250,13 @@ $convertButton.AutoSize = $true
 $openOutputButton = [System.Windows.Forms.Button]::new()
 $openOutputButton.Text = 'Open output folder'
 $openOutputButton.AutoSize = $true
+$wrapLog = [System.Windows.Forms.CheckBox]::new()
+$wrapLog.Text = 'Wrap log lines'
+$wrapLog.AutoSize = $true
+$wrapLog.Margin = [System.Windows.Forms.Padding]::new(16, 6, 0, 0)
 $buttonPanel.Controls.Add($convertButton)
 $buttonPanel.Controls.Add($openOutputButton)
+$buttonPanel.Controls.Add($wrapLog)
 Add-SettingRow 15 'Action' $buttonPanel
 
 $statusLabel = [System.Windows.Forms.Label]::new()
@@ -267,6 +272,16 @@ $logBox.WordWrap = $false
 $logBox.Dock = 'Fill'
 $table.Controls.Add($logBox, 0, 17)
 $table.SetColumnSpan($logBox, 3)
+
+$wrapLog.Add_CheckedChanged({
+    $logBox.WordWrap = $wrapLog.Checked
+    if ($wrapLog.Checked) {
+        $logBox.ScrollBars = 'Vertical'
+    }
+    else {
+        $logBox.ScrollBars = 'Both'
+    }
+})
 
 foreach ($tool in @(@($magickBox, 'magick.exe'), @($avifEncBox, 'avifenc.exe'))) {
     $resolved = Get-Command $tool[1] -ErrorAction SilentlyContinue
