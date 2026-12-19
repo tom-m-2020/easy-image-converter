@@ -9,18 +9,18 @@ Add-Type -AssemblyName System.Drawing
 $form = [System.Windows.Forms.Form]::new()
 $form.Text = 'Easy Image Converter'
 $form.StartPosition = 'CenterScreen'
-$form.ClientSize = [System.Drawing.Size]::new(980, 820)
+$form.ClientSize = [System.Drawing.Size]::new(980, 850)
 $form.MinimumSize = [System.Drawing.Size]::new(820, 700)
 
 $table = [System.Windows.Forms.TableLayoutPanel]::new()
 $table.Dock = 'Fill'
 $table.Padding = [System.Windows.Forms.Padding]::new(12)
 $table.ColumnCount = 3
-$table.RowCount = 18
+$table.RowCount = 19
 $table.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 150))
 $table.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
 $table.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 90))
-for ($row = 0; $row -lt 17; $row++) {
+for ($row = 0; $row -lt 18; $row++) {
     $table.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::AutoSize))
 }
 $table.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
@@ -119,7 +119,12 @@ $resizeFilter = [System.Windows.Forms.ComboBox]::new()
 $resizeFilter.DropDownStyle = 'DropDownList'
 [void]$resizeFilter.Items.AddRange([object[]]@('Lanczos', 'Mitchell', 'Catrom', 'Triangle', 'Point', 'Box'))
 $resizeFilter.SelectedItem = 'Lanczos'
-Add-SettingRow 6 'Scaling method' $resizeFilter
+$resizeCondition = [System.Windows.Forms.ComboBox]::new()
+$resizeCondition.DropDownStyle = 'DropDownList'
+[void]$resizeCondition.Items.AddRange([object[]]@('Always', 'Reduce only', 'Enlarge only'))
+$resizeCondition.SelectedItem = 'Always'
+Add-SettingRow 6 'Enlarge / Reduce' $resizeCondition
+Add-SettingRow 7 'Scaling method' $resizeFilter
 
 $quality = [System.Windows.Forms.NumericUpDown]::new()
 $quality.Minimum = 0
@@ -143,7 +148,7 @@ $qualityPanel.Controls.Add($qualityEnabled)
 $qualityPanel.Controls.Add($quality)
 $qualityPanel.Controls.Add($qualityStepLabel)
 $qualityPanel.Controls.Add($qualitySearchStep)
-Add-SettingRow 7 'Quality for color' $qualityPanel
+Add-SettingRow 8 'Quality for color' $qualityPanel
 
 $maximumBytes = [System.Windows.Forms.NumericUpDown]::new()
 $maximumBytes.Minimum = 1
@@ -157,7 +162,7 @@ $maximumBytesEnabled.Text = 'Enabled'
 $maximumBytesEnabled.Checked = $true
 $maximumBytesPanel.Controls.Add($maximumBytesEnabled)
 $maximumBytesPanel.Controls.Add($maximumBytes)
-Add-SettingRow 8 'Maximum bytes' $maximumBytesPanel
+Add-SettingRow 9 'Maximum bytes' $maximumBytesPanel
 
 $encodingPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $encodingPanel.AutoSize = $true
@@ -182,16 +187,16 @@ foreach ($item in @(
         'Speed' { $speedBox = $combo }
     }
 }
-Add-SettingRow 9 'Encoding' $encodingPanel
+Add-SettingRow 10 'Encoding' $encodingPanel
 
 $jobsBox = [System.Windows.Forms.TextBox]::new()
 $jobsBox.Text = 'all'
-Add-SettingRow 10 'Worker jobs' $jobsBox
+Add-SettingRow 11 'Worker jobs' $jobsBox
 
 $sharpYuv = [System.Windows.Forms.CheckBox]::new()
 $sharpYuv.Text = 'Use SharpYUV for YUV 4:2:0'
 $sharpYuv.Checked = $true
-Add-SettingRow 11 'Chroma conversion' $sharpYuv
+Add-SettingRow 12 'Chroma conversion' $sharpYuv
 
 $alphaPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $alphaPanel.AutoSize = $true
@@ -203,7 +208,7 @@ $backgroundBox.Text = 'white'
 $backgroundBox.Width = 160
 $alphaPanel.Controls.Add($removeAlpha)
 $alphaPanel.Controls.Add($backgroundBox)
-Add-SettingRow 12 'Alpha' $alphaPanel
+Add-SettingRow 13 'Alpha' $alphaPanel
 
 $metadataPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $metadataPanel.AutoSize = $true
@@ -224,7 +229,7 @@ foreach ($item in @(
     $metadataPanel.Controls.Add($checkBox)
     $metadataControls[$item[0]] = $checkBox
 }
-Add-SettingRow 13 'Keep metadata' $metadataPanel
+Add-SettingRow 14 'Keep metadata' $metadataPanel
 
 $outputPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $outputPanel.AutoSize = $true
@@ -239,7 +244,7 @@ $collisionBox.DropDownStyle = 'DropDownList'
 $collisionBox.SelectedItem = 'Add number'
 $collisionBox.Width = 110
 $outputPanel.Controls.AddRange(@($templateLabel, $templateBox, $collisionLabel, $collisionBox))
-Add-SettingRow 14 'Output naming' $outputPanel
+Add-SettingRow 15 'Output naming' $outputPanel
 
 $buttonPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $buttonPanel.FlowDirection = 'LeftToRight'
@@ -257,12 +262,12 @@ $wrapLog.Margin = [System.Windows.Forms.Padding]::new(16, 6, 0, 0)
 $buttonPanel.Controls.Add($convertButton)
 $buttonPanel.Controls.Add($openOutputButton)
 $buttonPanel.Controls.Add($wrapLog)
-Add-SettingRow 15 'Action' $buttonPanel
+Add-SettingRow 16 'Action' $buttonPanel
 
 $statusLabel = [System.Windows.Forms.Label]::new()
 $statusLabel.Text = 'Ready.'
 $statusLabel.AutoSize = $true
-Add-SettingRow 16 'Status' $statusLabel
+Add-SettingRow 17 'Status' $statusLabel
 
 $logBox = [System.Windows.Forms.TextBox]::new()
 $logBox.Multiline = $true
@@ -270,7 +275,7 @@ $logBox.ReadOnly = $true
 $logBox.ScrollBars = 'Both'
 $logBox.WordWrap = $false
 $logBox.Dock = 'Fill'
-$table.Controls.Add($logBox, 0, 17)
+$table.Controls.Add($logBox, 0, 18)
 $table.SetColumnSpan($logBox, 3)
 
 $wrapLog.Add_CheckedChanged({
@@ -398,6 +403,7 @@ $convertButton.Add_Click({
         TargetMegapixels = [double]$totalPixels.Value
         KeepRatio = $keepRatio.Checked
         DivisibleBy = [int]$divisibleBy.Value
+        ResizeCondition = [string]$resizeCondition.SelectedItem
         ResizeFilter = [string]$resizeFilter.SelectedItem
         FilenameTemplate = $templateBox.Text
         CollisionPolicy = [string]$collisionBox.SelectedItem

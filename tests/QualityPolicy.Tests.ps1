@@ -31,7 +31,7 @@ try {
     [System.IO.File]::WriteAllBytes($inputPath, [byte[]]::new(1))
     $settings = @{
         OutputDirectory = $testDirectory; MagickPath = 'fake-magick'; AvifEncPath = 'fake-avifenc'
-        TargetMegapixels = 0; KeepRatio = $false; DivisibleBy = 1; ResizeFilter = 'Lanczos'
+        TargetMegapixels = 0; KeepRatio = $false; DivisibleBy = 1; ResizeCondition = 'Always'; ResizeFilter = 'Lanczos'
         FilenameTemplate = '{Filename}_{Index}'; CollisionPolicy = 'Overwrite'
         QualityEnabled = $true; Quality = 60; QualitySearchStep = 5; MaximumBytesEnabled = $true; MaximumBytes = 8000
         Depth = '10'; Yuv = '420'; Codec = 'aom'; Speed = '0'; Jobs = 'all'; SharpYuv = $true
@@ -74,6 +74,19 @@ try {
     catch {
         if ($_.Exception.Message -notmatch 'cannot both be disabled') { throw }
     }
+
+    $settings.QualityEnabled = $true
+    $settings.MaximumBytesEnabled = $false
+    $settings.TargetMegapixels = 1
+    $settings.ResizeCondition = 'Reduce only'
+    $result = Invoke-AvifConversion -Settings $settings -InputPath $inputPath -Index 1
+    Assert-Equal 100 $result.Width 'Reduce-only retained width.'
+    Assert-Equal 100 $result.Height 'Reduce-only retained height.'
+
+    $settings.ResizeCondition = 'Enlarge only'
+    $result = Invoke-AvifConversion -Settings $settings -InputPath $inputPath -Index 1
+    Assert-Equal 1024 $result.Width 'Enlarge-only width.'
+    Assert-Equal 1024 $result.Height 'Enlarge-only height.'
 }
 finally {
     if (Test-Path -LiteralPath $testDirectory) { Remove-Item -LiteralPath $testDirectory -Recurse -Force }

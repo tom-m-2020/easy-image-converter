@@ -208,6 +208,17 @@ function Invoke-AvifConversion {
     [System.IO.Directory]::CreateDirectory($outputDirectory) | Out-Null
     $sourceDimensions = Get-ImageDimensions -MagickPath $Settings.MagickPath -InputPath $inputPath -Log $Log
     $targetPixels = [int64][math]::Round([double]$Settings.TargetMegapixels * 1048576)
+    $sourcePixels = [int64]$sourceDimensions.Width * $sourceDimensions.Height
+    switch ([string]$Settings.ResizeCondition) {
+        'Always' { }
+        'Reduce only' {
+            if ($sourcePixels -le $targetPixels) { $targetPixels = 0 }
+        }
+        'Enlarge only' {
+            if ($sourcePixels -ge $targetPixels) { $targetPixels = 0 }
+        }
+        default { throw "Unknown Enlarge / Reduce mode: $($Settings.ResizeCondition)" }
+    }
     $dimensions = Get-TargetDimensions -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetPixels $targetPixels -KeepRatio ([bool]$Settings.KeepRatio) -DivisibleBy ([int]$Settings.DivisibleBy)
     $fileName = Get-SafeOutputName -Template ([string]$Settings.FilenameTemplate) -InputPath $inputPath -Index $Index -Width $dimensions.Width -Height $dimensions.Height
     $outputPath = Resolve-OutputPath -OutputDirectory $outputDirectory -FileName $fileName -CollisionPolicy ([string]$Settings.CollisionPolicy)

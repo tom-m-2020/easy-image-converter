@@ -7,6 +7,7 @@ A small Windows GUI for repeatable, metadata-aware AVIF conversion with ImageMag
 - Select and convert multiple images in one batch.
 - Resize once from each source image using a floating-point MP target where 1 MP is 1,048,576 pixels.
 - Preserve the source aspect ratio to the nearest representable integer-pixel dimensions, or round each dimension to a configurable multiple.
+- Apply the target resize always, only when reducing, or only when enlarging.
 - Choose Lanczos, Mitchell, Catrom, Triangle, Point, or Box resampling.
 - Optionally remove alpha against an explicit background color.
 - Explicitly preserve selected ICC, EXIF, and XMP payloads.
@@ -40,6 +41,8 @@ The combined-mode search step defaults to 5 and accepts values from 1 through 10
 Filename templates support `{Filename}`, `{Extension}`, `{Index}`, `{Width}`, `{Height}`, `{MP}`, and `{ParentFolder}`. The AVIF extension is added automatically.
 
 Keep ratio mode scales both source dimensions by the same factor and rounds them to the nearest whole pixels. This reaches the requested MP target closely, but exact rational equality is impossible for many resized integer dimensions. When Keep ratio is off, each dimension is rounded with `round(dimension / DivisibleBy) * DivisibleBy`.
+
+Enlarge / Reduce controls whether the MP resize is applied: Always permits either direction, Reduce only leaves sources at or below the target unchanged, and Enlarge only leaves sources at or above the target unchanged.
 
 ICC, EXIF, and XMP use AVIF's standard metadata payloads. Parameters, prompt, and workflow are preserved as custom XMP fields; software expecting the original PNG text-chunk locations may not automatically recognize them.
 
