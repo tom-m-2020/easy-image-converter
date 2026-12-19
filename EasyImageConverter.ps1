@@ -52,6 +52,14 @@ $appSettings = @{
         FilterSharpness = 0
         SharpYuv = $false
     }
+    Jpeg = @{
+        QualityMode = 'Explicit'
+        Quality = 85
+        Progressive = $false
+        OptimizeCoding = $true
+        DctMethod = 'Default'
+        Subsampling = 'Automatic'
+    }
 }
 if (Test-Path -LiteralPath $appSettingsPath) {
     try {
@@ -74,6 +82,12 @@ if (Test-Path -LiteralPath $appSettingsPath) {
             foreach ($name in @('QualityEnabled', 'Quality', 'Lossless', 'FileSizeEnabled', 'FileSizeKb', 'Method', 'FilterStrength', 'FilterSharpness', 'SharpYuv')) {
                 $property = $savedSettings.Webp.PSObject.Properties[$name]
                 if ($null -ne $property) { $appSettings.Webp[$name] = $property.Value }
+            }
+        }
+        if ($savedSettings.PSObject.Properties['Jpeg'] -and $savedSettings.Jpeg) {
+            foreach ($name in @('QualityMode', 'Quality', 'Progressive', 'OptimizeCoding', 'DctMethod', 'Subsampling')) {
+                $property = $savedSettings.Jpeg.PSObject.Properties[$name]
+                if ($null -ne $property) { $appSettings.Jpeg[$name] = $property.Value }
             }
         }
     }
@@ -119,6 +133,14 @@ function Save-AppSettings {
             FilterStrength = [int]$Settings.Webp.FilterStrength
             FilterSharpness = [int]$Settings.Webp.FilterSharpness
             SharpYuv = [bool]$Settings.Webp.SharpYuv
+        }
+        Jpeg = [ordered]@{
+            QualityMode = [string]$Settings.Jpeg.QualityMode
+            Quality = [int]$Settings.Jpeg.Quality
+            Progressive = [bool]$Settings.Jpeg.Progressive
+            OptimizeCoding = [bool]$Settings.Jpeg.OptimizeCoding
+            DctMethod = [string]$Settings.Jpeg.DctMethod
+            Subsampling = [string]$Settings.Jpeg.Subsampling
         }
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $SettingsPath -Encoding UTF8
 }
@@ -201,6 +223,7 @@ function Show-SettingsDialog {
                 Avif = $Settings.Avif
                 Png = $Settings.Png
                 Webp = $Settings.Webp
+                Jpeg = $Settings.Jpeg
             }
             Save-AppSettings $newSettings $SettingsPath
             $Settings.MagickPath = $newMagickPath
@@ -382,6 +405,7 @@ function Show-AvifSettingsDialog {
                 Avif = $newAvif
                 Png = $Settings.Png
                 Webp = $Settings.Webp
+                Jpeg = $Settings.Jpeg
             }
             Save-AppSettings $newSettings $SettingsPath
             $Settings.Avif = $newAvif
@@ -475,6 +499,7 @@ function Show-PngSettingsDialog {
                 Avif = $Settings.Avif
                 Png = $newPng
                 Webp = $Settings.Webp
+                Jpeg = $Settings.Jpeg
             }
             Save-AppSettings $newSettings $SettingsPath
             $Settings.Png = $newPng
@@ -629,6 +654,7 @@ function Show-WebpSettingsDialog {
                 Avif = $Settings.Avif
                 Png = $Settings.Png
                 Webp = $newWebp
+                Jpeg = $Settings.Jpeg
             }
             Save-AppSettings $newSettings $SettingsPath
             $Settings.Webp = $newWebp
@@ -643,6 +669,129 @@ function Show-WebpSettingsDialog {
 
     [void]$webpForm.ShowDialog($Owner)
     $webpForm.Dispose()
+}
+
+function Show-JpegSettingsDialog {
+    param([hashtable]$Settings, [string]$SettingsPath, [System.Windows.Forms.IWin32Window]$Owner)
+
+    $jpegForm = [System.Windows.Forms.Form]::new()
+    $jpegForm.Text = 'JPEG settings'
+    $jpegForm.StartPosition = 'CenterParent'
+    $jpegForm.ClientSize = [System.Drawing.Size]::new(470, 285)
+    $jpegForm.FormBorderStyle = 'FixedDialog'
+    $jpegForm.MaximizeBox = $false
+    $jpegForm.MinimizeBox = $false
+
+    $jpegTable = [System.Windows.Forms.TableLayoutPanel]::new()
+    $jpegTable.Dock = 'Fill'
+    $jpegTable.Padding = [System.Windows.Forms.Padding]::new(12)
+    $jpegTable.ColumnCount = 2
+    $jpegTable.RowCount = 7
+    $jpegTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 160))
+    $jpegTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
+    $jpegForm.Controls.Add($jpegTable)
+
+    $qualityPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $qualityPanel.AutoSize = $true
+    $qualityMode = [System.Windows.Forms.ComboBox]::new()
+    $qualityMode.DropDownStyle = 'DropDownList'
+    [void]$qualityMode.Items.AddRange([object[]]@('Explicit', 'Estimated when possible'))
+    $qualityMode.SelectedItem = [string]$Settings.Jpeg.QualityMode
+    if ($qualityMode.SelectedIndex -lt 0) { $qualityMode.SelectedItem = 'Explicit' }
+    $qualityMode.Width = 175
+    $quality = [System.Windows.Forms.NumericUpDown]::new()
+    $quality.Minimum = 1
+    $quality.Maximum = 100
+    $quality.Value = [decimal]$Settings.Jpeg.Quality
+    $quality.Width = 70
+    $qualityPanel.Controls.AddRange(@($qualityMode, $quality))
+
+    $progressive = [System.Windows.Forms.CheckBox]::new()
+    $progressive.Text = 'Progressive JPEG'
+    $progressive.Checked = [bool]$Settings.Jpeg.Progressive
+    $optimizeCoding = [System.Windows.Forms.CheckBox]::new()
+    $optimizeCoding.Text = 'Optimize Huffman tables'
+    $optimizeCoding.Checked = [bool]$Settings.Jpeg.OptimizeCoding
+
+    $dctMethod = [System.Windows.Forms.ComboBox]::new()
+    $dctMethod.DropDownStyle = 'DropDownList'
+    [void]$dctMethod.Items.AddRange([object[]]@('Default', 'Fastest', 'Float', 'IFast', 'ISlow'))
+    $dctMethod.SelectedItem = [string]$Settings.Jpeg.DctMethod
+    if ($dctMethod.SelectedIndex -lt 0) { $dctMethod.SelectedItem = 'Default' }
+
+    $subsampling = [System.Windows.Forms.ComboBox]::new()
+    $subsampling.DropDownStyle = 'DropDownList'
+    [void]$subsampling.Items.AddRange([object[]]@('Automatic', '4:4:4', '4:2:2', '4:2:0'))
+    $subsampling.SelectedItem = [string]$Settings.Jpeg.Subsampling
+    if ($subsampling.SelectedIndex -lt 0) { $subsampling.SelectedItem = 'Automatic' }
+
+    foreach ($item in @(
+        @(0, 'Quality', $qualityPanel),
+        @(1, 'Encoding', $progressive),
+        @(2, 'Huffman coding', $optimizeCoding),
+        @(3, 'DCT method', $dctMethod),
+        @(4, 'Subsampling', $subsampling)
+    )) {
+        $label = [System.Windows.Forms.Label]::new()
+        $label.Text = $item[1]
+        $label.Anchor = 'Left'
+        $label.AutoSize = $true
+        $item[2].Dock = 'Fill'
+        $jpegTable.Controls.Add($label, 0, $item[0])
+        $jpegTable.Controls.Add($item[2], 1, $item[0])
+    }
+
+    $buttons = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $buttons.FlowDirection = 'RightToLeft'
+    $buttons.Dock = 'Fill'
+    $saveButton = [System.Windows.Forms.Button]::new()
+    $saveButton.Text = 'Save'
+    $saveButton.AutoSize = $true
+    $cancelButton = [System.Windows.Forms.Button]::new()
+    $cancelButton.Text = 'Cancel'
+    $cancelButton.AutoSize = $true
+    $cancelButton.DialogResult = 'Cancel'
+    $buttons.Controls.AddRange(@($cancelButton, $saveButton))
+    $jpegTable.Controls.Add($buttons, 0, 6)
+    $jpegTable.SetColumnSpan($buttons, 2)
+    $jpegForm.AcceptButton = $saveButton
+    $jpegForm.CancelButton = $cancelButton
+
+    $updateQuality = { $quality.Enabled = ([string]$qualityMode.SelectedItem -eq 'Explicit') }
+    $qualityMode.Add_SelectedIndexChanged($updateQuality)
+    & $updateQuality
+
+    $saveButton.Add_Click({
+        try {
+            $newJpeg = @{
+                QualityMode = [string]$qualityMode.SelectedItem
+                Quality = [int]$quality.Value
+                Progressive = $progressive.Checked
+                OptimizeCoding = $optimizeCoding.Checked
+                DctMethod = [string]$dctMethod.SelectedItem
+                Subsampling = [string]$subsampling.SelectedItem
+            }
+            $newSettings = @{
+                MagickPath = $Settings.MagickPath
+                AvifEncPath = $Settings.AvifEncPath
+                Avif = $Settings.Avif
+                Png = $Settings.Png
+                Webp = $Settings.Webp
+                Jpeg = $newJpeg
+            }
+            Save-AppSettings $newSettings $SettingsPath
+            $Settings.Jpeg = $newJpeg
+            $jpegForm.DialogResult = 'OK'
+            $jpegForm.Close()
+        }
+        catch {
+            [System.Windows.Forms.MessageBox]::Show(
+                $jpegForm, $_.Exception.Message, 'Could not save JPEG settings', 'OK', 'Error') | Out-Null
+        }
+    }.GetNewClosure())
+
+    [void]$jpegForm.ShowDialog($Owner)
+    $jpegForm.Dispose()
 }
 
 $form = [System.Windows.Forms.Form]::new()
@@ -835,7 +984,7 @@ $formatPanel.AutoSize = $true
 $formatPanel.WrapContents = $false
 $formatBox = [System.Windows.Forms.ComboBox]::new()
 $formatBox.DropDownStyle = 'DropDownList'
-[void]$formatBox.Items.AddRange([object[]]@('Same as original', 'AVIF - AVIF', 'PNG - Portable Network Graphics', 'WEBP - WebP'))
+[void]$formatBox.Items.AddRange([object[]]@('Same as original', 'AVIF - AVIF', 'JPEG - JPEG / JFIF', 'PNG - Portable Network Graphics', 'WEBP - WebP'))
 $formatBox.SelectedItem = 'AVIF - AVIF'
 $formatBox.Width = 260
 $formatSettingsButton = [System.Windows.Forms.Button]::new()
@@ -1011,6 +1160,7 @@ $inputBox.Add_TextChanged({
 $formatSettingsButton.Add_Click({
     switch ([string]$formatBox.SelectedItem) {
         'AVIF - AVIF' { Show-AvifSettingsDialog $appSettings $appSettingsPath $form }
+        'JPEG - JPEG / JFIF' { Show-JpegSettingsDialog $appSettings $appSettingsPath $form }
         'PNG - Portable Network Graphics' { Show-PngSettingsDialog $appSettings $appSettingsPath $form }
         'WEBP - WebP' { Show-WebpSettingsDialog $appSettings $appSettingsPath $form }
         default {
@@ -1105,6 +1255,7 @@ $convertButton.Add_Click({
         OutputDirectory = $outputBox.Text
         OutputFormat = switch ([string]$formatBox.SelectedItem) {
             'Same as original' { 'Same' }
+            'JPEG - JPEG / JFIF' { 'Jpeg' }
             'PNG - Portable Network Graphics' { 'Png' }
             'WEBP - WebP' { 'Webp' }
             default { 'Avif' }
@@ -1146,6 +1297,12 @@ $convertButton.Add_Click({
         WebpFilterStrength = [int]$appSettings.Webp.FilterStrength
         WebpFilterSharpness = [int]$appSettings.Webp.FilterSharpness
         WebpSharpYuv = [bool]$appSettings.Webp.SharpYuv
+        JpegQualityMode = [string]$appSettings.Jpeg.QualityMode
+        JpegQuality = [int]$appSettings.Jpeg.Quality
+        JpegProgressive = [bool]$appSettings.Jpeg.Progressive
+        JpegOptimizeCoding = [bool]$appSettings.Jpeg.OptimizeCoding
+        JpegDctMethod = [string]$appSettings.Jpeg.DctMethod
+        JpegSubsampling = [string]$appSettings.Jpeg.Subsampling
         RemoveAlpha = $removeAlpha.Checked
         BackgroundColor = $backgroundBox.Text
         PreserveIcc = $metadataControls.Icc.Checked
@@ -1163,13 +1320,13 @@ $convertButton.Add_Click({
         }
         $needsAvif = ([string]$formatBox.SelectedItem -eq 'AVIF - AVIF')
         if ([string]$formatBox.SelectedItem -eq 'Same as original') {
-            $unsupportedInputs = @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -inotmatch '^\.(avif|png|webp)$' })
+            $unsupportedInputs = @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -inotmatch '^\.(avif|jpe?g|png|webp)$' })
             if ($unsupportedInputs.Count -gt 0) {
                 $unsupportedFormats = @($unsupportedInputs | ForEach-Object {
                     $extension = [System.IO.Path]::GetExtension($_)
                     if ($extension) { $extension.ToLowerInvariant() } else { '(no extension)' }
                 } | Sort-Object -Unique)
-                throw "Same as original is not available for: $($unsupportedFormats -join ', '). Supported original formats are AVIF, PNG, and WebP."
+                throw "Same as original is not available for: $($unsupportedFormats -join ', '). Supported original formats are AVIF, JPEG, PNG, and WebP."
             }
             $needsAvif = @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -ieq '.avif' }).Count -gt 0
         }

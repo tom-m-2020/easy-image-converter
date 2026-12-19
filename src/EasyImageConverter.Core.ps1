@@ -350,6 +350,100 @@ function Invoke-PngConversion {
     }
 }
 
+function Invoke-JpegConversion {
+    param(
+        [Parameter(Mandatory)][hashtable]$Settings,
+        [Parameter(Mandatory)][string]$InputPath,
+        [Parameter(Mandatory)][int]$Index,
+        [scriptblock]$Log = { param($Message) }
+    )
+
+    $inputPath = [System.IO.Path]::GetFullPath($InputPath)
+    if (-not (Test-Path -LiteralPath $inputPath -PathType Leaf)) { throw "Input image not found: $inputPath" }
+
+    $outputDirectory = [System.IO.Path]::GetFullPath([string]$Settings.OutputDirectory)
+    [System.IO.Directory]::CreateDirectory($outputDirectory) | Out-Null
+    $sourceDimensions = Get-ImageDimensions -MagickPath $Settings.MagickPath -InputPath $inputPath -Log $Log
+    $dimensions = Get-ResizePlan -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetSizeMode ([string]$Settings.TargetSizeMode) -TargetMegapixels ([double]$Settings.TargetMegapixels) -TargetWidth ([int]$Settings.TargetWidth) -TargetHeight ([int]$Settings.TargetHeight) -TargetLength ([int]$Settings.TargetLength) -DivisibleEnabled ([bool]$Settings.DivisibleEnabled) -DivisibleBy ([int]$Settings.DivisibleBy)
+    $resizeRequired = Test-ResizeAllowed -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetWidth $dimensions.Width -TargetHeight $dimensions.Height -AspectHandling ([string]$Settings.AspectHandling) -ResizeCondition ([string]$Settings.ResizeCondition)
+    if (-not $resizeRequired) { $dimensions = $sourceDimensions }
+    $fileName = Get-SafeOutputName -Template ([string]$Settings.FilenameTemplate) -InputPath $inputPath -Index $Index -Width $dimensions.Width -Height $dimensions.Height -OutputExtension '.jpg'
+    $outputPath = Resolve-OutputPath -OutputDirectory $outputDirectory -FileName $fileName -CollisionPolicy ([string]$Settings.CollisionPolicy)
+    if (-not $outputPath) {
+        & $Log "Skipped existing output: $fileName"
+        return [pscustomobject]@{ Skipped = $true; Failed = $false; InputPath = $inputPath; OutputPath = $null; Width = $dimensions.Width; Height = $dimensions.Height }
+    }
+
+    $qualityMode = [string]$Settings.JpegQualityMode
+    $quality = [int]$Settings.JpegQuality
+    if ($qualityMode -notin @('Explicit', 'Estimated when possible')) { throw "Unknown JPEG quality mode: $qualityMode" }
+    if ($quality -lt 1 -or $quality -gt 100) { throw 'JPEG quality must be between 1 and 100.' }
+    $dctMethods = @{ Default = 'default'; Fastest = 'fastest'; Float = 'float'; IFast = 'ifast'; ISlow = 'islow' }
+    $dctMethod = [string]$Settings.JpegDctMethod
+    if (-not $dctMethods.ContainsKey($dctMethod)) { throw "Unknown JPEG DCT method: $dctMethod" }
+    $samplingFactors = @{ '4:4:4' = '4:4:4'; '4:2:2' = '4:2:2'; '4:2:0' = '4:2:0' }
+    $subsampling = [string]$Settings.JpegSubsampling
+    if ($subsampling -ne 'Automatic' -and -not $samplingFactors.ContainsKey($subsampling)) { throw "Unknown JPEG subsampling: $subsampling" }
+
+    $temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("EasyImageConverter-" + [guid]::NewGuid().ToString('N'))
+    [System.IO.Directory]::CreateDirectory($temporaryDirectory) | Out-Null
+    try {
+        & $Log "[$Index] $inputPath -> $outputPath ($($dimensions.Width)x$($dimensions.Height))"
+        $profilePaths = @()
+        foreach ($profile in @(@('PreserveIcc', 'icc'), @('PreserveExif', 'exif'))) {
+            if ([bool]$Settings[$profile[0]] -and (Test-ImageHasProfile -MagickPath $Settings.MagickPath -InputPath $inputPath -ProfileName $profile[1] -Log $Log)) {
+                $profilePath = Join-Path $temporaryDirectory ("metadata." + $profile[1])
+                Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments @($inputPath, ($profile[1] + ':' + $profilePath)) -Log $Log
+                $profilePaths += $profilePath
+            }
+        }
+
+        $sourceXmpPath = $null
+        if ([bool]$Settings.PreserveXmp -and (Test-ImageHasProfile -MagickPath $Settings.MagickPath -InputPath $inputPath -ProfileName 'xmp' -Log $Log)) {
+            $sourceXmpPath = Join-Path $temporaryDirectory 'source.xmp'
+            Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments @($inputPath, "xmp:$sourceXmpPath") -Log $Log
+        }
+        $customFields = @{}
+        foreach ($field in @(@('PreserveParameters', 'parameters'), @('PreservePrompt', 'prompt'), @('PreserveWorkflow', 'workflow'))) {
+            if ([bool]$Settings[$field[0]]) {
+                $customFields[$field[1]] = Get-ImageTextProperty -MagickPath $Settings.MagickPath -InputPath $inputPath -Name $field[1] -Log $Log
+            }
+        }
+        if ($sourceXmpPath -or ($customFields.Values | Where-Object { $null -ne $_ })) {
+            $finalXmpPath = Join-Path $temporaryDirectory 'metadata.xmp'
+            Add-CustomFieldsToXmp -ExistingXmpPath $sourceXmpPath -OutputPath $finalXmpPath -Fields $customFields
+            $profilePaths += $finalXmpPath
+        }
+
+        $candidatePath = Join-Path $temporaryDirectory 'candidate.jpg'
+        $arguments = [System.Collections.ArrayList]@($inputPath, '-filter', [string]$Settings.ResizeFilter)
+        if ($resizeRequired) { Add-ResizeArguments -Arguments $arguments -AspectHandling ([string]$Settings.AspectHandling) -Width $dimensions.Width -Height $dimensions.Height -BackgroundColor ([string]$Settings.BackgroundColor) }
+        if ([bool]$Settings.RemoveAlpha) {
+            $arguments += @('-background', [string]$Settings.BackgroundColor, '-alpha', 'remove', '-alpha', 'off')
+        }
+        $arguments += '-strip'
+        foreach ($profilePath in $profilePaths) { $arguments += @('-profile', $profilePath) }
+        $arguments += @(
+            '-interlace', $(if ([bool]$Settings.JpegProgressive) { 'Plane' } else { 'None' }),
+            '-define', "jpeg:optimize-coding=$(([bool]$Settings.JpegOptimizeCoding).ToString().ToLowerInvariant())",
+            '-define', "jpeg:dct-method=$($dctMethods[$dctMethod])"
+        )
+        if ($subsampling -ne 'Automatic') { $arguments += @('-sampling-factor', $samplingFactors[$subsampling]) }
+        if ($qualityMode -eq 'Explicit') { $arguments += @('-quality', [string]$quality) }
+        else { & $Log 'Using ImageMagick estimated JPEG quality when possible (fallback 92).' }
+        $arguments += $candidatePath
+
+        Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments $arguments -Log $Log
+        Copy-Item -LiteralPath $candidatePath -Destination $outputPath -Force
+        $bytes = (Get-Item -LiteralPath $outputPath).Length
+        & $Log "Wrote JPEG: $outputPath ($bytes bytes)."
+        return [pscustomobject]@{ Skipped = $false; Failed = $false; InputPath = $inputPath; Bytes = $bytes; OutputPath = $outputPath; Width = $dimensions.Width; Height = $dimensions.Height }
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporaryDirectory) { Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force }
+    }
+}
+
 function Invoke-WebpConversion {
     param(
         [Parameter(Mandatory)][hashtable]$Settings,

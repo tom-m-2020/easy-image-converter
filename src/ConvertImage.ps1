@@ -35,13 +35,16 @@ try {
             if ($outputFormat -eq 'Same') {
                 $outputFormat = switch ([System.IO.Path]::GetExtension([string]$inputPath).ToLowerInvariant()) {
                     '.avif' { 'Avif' }
+                    '.jpg' { 'Jpeg' }
+                    '.jpeg' { 'Jpeg' }
                     '.png' { 'Png' }
                     '.webp' { 'Webp' }
-                    default { throw "Same as original does not support '$([System.IO.Path]::GetExtension([string]$inputPath))' input yet. Supported original formats are AVIF, PNG, and WebP." }
+                    default { throw "Same as original does not support '$([System.IO.Path]::GetExtension([string]$inputPath))' input yet. Supported original formats are AVIF, JPEG, PNG, and WebP." }
                 }
             }
             switch ($outputFormat) {
                 'Avif' { $conversionOutput = @(Invoke-AvifConversion -Settings $settings -InputPath ([string]$inputPath) -Index $index -Log ${function:Write-ConversionLog}) }
+                'Jpeg' { $conversionOutput = @(Invoke-JpegConversion -Settings $settings -InputPath ([string]$inputPath) -Index $index -Log ${function:Write-ConversionLog}) }
                 'Png' { $conversionOutput = @(Invoke-PngConversion -Settings $settings -InputPath ([string]$inputPath) -Index $index -Log ${function:Write-ConversionLog}) }
                 'Webp' { $conversionOutput = @(Invoke-WebpConversion -Settings $settings -InputPath ([string]$inputPath) -Index $index -Log ${function:Write-ConversionLog}) }
                 default { throw "Unsupported output format: $outputFormat" }

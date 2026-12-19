@@ -10,7 +10,7 @@ try {
     $resultPath = Join-Path $testDirectory 'result.json'
     $logPath = Join-Path $testDirectory 'conversion.log'
     @{
-        InputPaths = @('unsupported.jpg')
+        InputPaths = @('unsupported.bmp')
         OutputFormat = 'Same'
     } | ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
 
@@ -19,8 +19,8 @@ try {
 
     $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
     if (-not $result.Success) { throw 'The worker did not return a batch result.' }
-    if (-not $result.Results.Failed) { throw 'Same as original accepted an unsupported JPEG input.' }
-    if ($result.Results.Error -notmatch 'Supported original formats are AVIF, PNG, and WebP') { throw 'The unsupported-format error was not actionable.' }
+    if (-not $result.Results.Failed) { throw 'Same as original accepted an unsupported BMP input.' }
+    if ($result.Results.Error -notmatch 'Supported original formats are AVIF, JPEG, PNG, and WebP') { throw 'The unsupported-format error was not actionable.' }
 
     Write-Output 'Format dispatch tests passed.'
 }
