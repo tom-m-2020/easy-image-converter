@@ -23,18 +23,60 @@ $appSettingsPath = Join-Path $settingsDirectory 'settings.json'
 $appSettings = @{
     MagickPath = ''
     AvifEncPath = ''
+    Avif = @{
+        QualityEnabled = $true
+        Quality = 60
+        QualitySearchStep = 5
+        MaximumBytesEnabled = $true
+        MaximumBytes = 100000
+        Depth = '10'
+        Yuv = '420'
+        Codec = 'aom'
+        Speed = '0'
+        Jobs = 'all'
+        SharpYuv = $true
+    }
 }
 if (Test-Path -LiteralPath $appSettingsPath) {
     try {
         $savedSettings = Get-Content -LiteralPath $appSettingsPath -Raw | ConvertFrom-Json
         if ($savedSettings.MagickPath) { $appSettings.MagickPath = [string]$savedSettings.MagickPath }
         if ($savedSettings.AvifEncPath) { $appSettings.AvifEncPath = [string]$savedSettings.AvifEncPath }
+        if ($savedSettings.Avif) {
+            foreach ($name in @('QualityEnabled', 'Quality', 'QualitySearchStep', 'MaximumBytesEnabled', 'MaximumBytes', 'Depth', 'Yuv', 'Codec', 'Speed', 'Jobs', 'SharpYuv')) {
+                $property = $savedSettings.Avif.PSObject.Properties[$name]
+                if ($null -ne $property) { $appSettings.Avif[$name] = $property.Value }
+            }
+        }
     }
     catch {
         [System.Windows.Forms.MessageBox]::Show(
             "Could not read the saved settings file.`r`n`r`n$($_.Exception.Message)",
             'Settings warning', 'OK', 'Warning') | Out-Null
     }
+}
+
+function Save-AppSettings {
+    param([hashtable]$Settings, [string]$SettingsPath)
+
+    [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($SettingsPath)) | Out-Null
+    [ordered]@{
+        MagickPath = $Settings.MagickPath
+        AvifEncPath = $Settings.AvifEncPath
+        Avif = [ordered]@{
+            QualityEnabled = [bool]$Settings.Avif.QualityEnabled
+            Quality = [int]$Settings.Avif.Quality
+            QualitySearchStep = [int]$Settings.Avif.QualitySearchStep
+            MaximumBytesEnabled = [bool]$Settings.Avif.MaximumBytesEnabled
+            MaximumBytes = [int64]$Settings.Avif.MaximumBytes
+            Depth = [string]$Settings.Avif.Depth
+            Yuv = [string]$Settings.Avif.Yuv
+            Codec = [string]$Settings.Avif.Codec
+            Speed = [string]$Settings.Avif.Speed
+            Jobs = [string]$Settings.Avif.Jobs
+            SharpYuv = [bool]$Settings.Avif.SharpYuv
+        }
+    } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $SettingsPath -Encoding UTF8
 }
 foreach ($tool in @(@('MagickPath', 'magick.exe'), @('AvifEncPath', 'avifenc.exe'))) {
     if (-not $appSettings[$tool[0]]) {
@@ -109,11 +151,12 @@ function Show-SettingsDialog {
         try {
             $newMagickPath = $pathBoxes.MagickPath.Text.Trim()
             $newAvifEncPath = $pathBoxes.AvifEncPath.Text.Trim()
-            [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($SettingsPath)) | Out-Null
-            [ordered]@{
+            $newSettings = @{
                 MagickPath = $newMagickPath
                 AvifEncPath = $newAvifEncPath
-            } | ConvertTo-Json | Set-Content -LiteralPath $SettingsPath -Encoding UTF8
+                Avif = $Settings.Avif
+            }
+            Save-AppSettings $newSettings $SettingsPath
             $Settings.MagickPath = $newMagickPath
             $Settings.AvifEncPath = $newAvifEncPath
             $settingsForm.DialogResult = 'OK'
@@ -129,6 +172,184 @@ function Show-SettingsDialog {
     $settingsForm.Dispose()
 }
 
+function Show-AvifSettingsDialog {
+    param([hashtable]$Settings, [string]$SettingsPath, [System.Windows.Forms.IWin32Window]$Owner)
+
+    $avifForm = [System.Windows.Forms.Form]::new()
+    $avifForm.Text = 'AVIF settings'
+    $avifForm.StartPosition = 'CenterParent'
+    $avifForm.ClientSize = [System.Drawing.Size]::new(720, 300)
+    $avifForm.FormBorderStyle = 'FixedDialog'
+    $avifForm.MaximizeBox = $false
+    $avifForm.MinimizeBox = $false
+
+    $avifTable = [System.Windows.Forms.TableLayoutPanel]::new()
+    $avifTable.Dock = 'Fill'
+    $avifTable.Padding = [System.Windows.Forms.Padding]::new(12)
+    $avifTable.ColumnCount = 2
+    $avifTable.RowCount = 7
+    $avifTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 145))
+    $avifTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
+    for ($row = 0; $row -lt 6; $row++) {
+        $avifTable.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::AutoSize))
+    }
+    $avifTable.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
+    $avifForm.Controls.Add($avifTable)
+
+    function Add-AvifRow {
+        param([int]$Row, [string]$Label, [System.Windows.Forms.Control]$Control)
+        $labelControl = [System.Windows.Forms.Label]::new()
+        $labelControl.Text = $Label
+        $labelControl.Anchor = 'Left'
+        $labelControl.AutoSize = $true
+        $Control.Dock = 'Fill'
+        $avifTable.Controls.Add($labelControl, 0, $Row)
+        $avifTable.Controls.Add($Control, 1, $Row)
+    }
+
+    $qualityPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $qualityPanel.AutoSize = $true
+    $qualityEnabled = [System.Windows.Forms.CheckBox]::new()
+    $qualityEnabled.Text = 'Enabled'
+    $qualityEnabled.Checked = [bool]$Settings.Avif.QualityEnabled
+    $quality = [System.Windows.Forms.NumericUpDown]::new()
+    $quality.Minimum = 0
+    $quality.Maximum = 100
+    $quality.Value = [decimal]$Settings.Avif.Quality
+    $quality.Width = 75
+    $stepLabel = [System.Windows.Forms.Label]::new()
+    $stepLabel.Text = 'Search step:'
+    $stepLabel.AutoSize = $true
+    $stepLabel.Margin = [System.Windows.Forms.Padding]::new(16, 7, 2, 0)
+    $qualityStep = [System.Windows.Forms.NumericUpDown]::new()
+    $qualityStep.Minimum = 1
+    $qualityStep.Maximum = 100
+    $qualityStep.Value = [decimal]$Settings.Avif.QualitySearchStep
+    $qualityStep.Width = 70
+    $qualityPanel.Controls.AddRange(@($qualityEnabled, $quality, $stepLabel, $qualityStep))
+    Add-AvifRow 0 'Quality for color' $qualityPanel
+
+    $maximumPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $maximumPanel.AutoSize = $true
+    $maximumEnabled = [System.Windows.Forms.CheckBox]::new()
+    $maximumEnabled.Text = 'Enabled'
+    $maximumEnabled.Checked = [bool]$Settings.Avif.MaximumBytesEnabled
+    $maximumBytes = [System.Windows.Forms.NumericUpDown]::new()
+    $maximumBytes.Minimum = 1
+    $maximumBytes.Maximum = 2000000000
+    $maximumBytes.Value = [decimal]$Settings.Avif.MaximumBytes
+    $maximumBytes.ThousandsSeparator = $true
+    $maximumBytes.Width = 130
+    $maximumPanel.Controls.AddRange(@($maximumEnabled, $maximumBytes))
+    Add-AvifRow 1 'Maximum bytes' $maximumPanel
+
+    $encodingPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $encodingPanel.AutoSize = $true
+    $encodingPanel.WrapContents = $false
+    foreach ($item in @(
+        @('Depth', @('8', '10', '12'), [string]$Settings.Avif.Depth),
+        @('YUV', @('444', '422', '420', '400'), [string]$Settings.Avif.Yuv),
+        @('Codec', @('aom'), [string]$Settings.Avif.Codec),
+        @('Speed', (0..10 | ForEach-Object { [string]$_ }), [string]$Settings.Avif.Speed)
+    )) {
+        $encodingPanel.Controls.Add([System.Windows.Forms.Label]@{ Text = $item[0]; AutoSize = $true; Margin = [System.Windows.Forms.Padding]::new(8, 8, 2, 0) })
+        $combo = [System.Windows.Forms.ComboBox]::new()
+        $combo.DropDownStyle = 'DropDownList'
+        [void]$combo.Items.AddRange([object[]]$item[1])
+        $combo.SelectedItem = $item[2]
+        $combo.Width = 65
+        $encodingPanel.Controls.Add($combo)
+        switch ($item[0]) {
+            'Depth' { $depthBox = $combo }
+            'YUV' { $yuvBox = $combo }
+            'Codec' { $codecBox = $combo }
+            'Speed' { $speedBox = $combo }
+        }
+    }
+    Add-AvifRow 2 'Encoding' $encodingPanel
+
+    $jobsBox = [System.Windows.Forms.TextBox]::new()
+    $jobsBox.Text = [string]$Settings.Avif.Jobs
+    Add-AvifRow 3 'Worker jobs' $jobsBox
+
+    $sharpYuv = [System.Windows.Forms.CheckBox]::new()
+    $sharpYuv.Text = 'Use SharpYUV for YUV 4:2:0'
+    $sharpYuv.Checked = [bool]$Settings.Avif.SharpYuv
+    Add-AvifRow 4 'Chroma conversion' $sharpYuv
+
+    $note = [System.Windows.Forms.Label]::new()
+    $note.Text = 'These settings are used whenever AVIF is the resolved output format.'
+    $note.AutoSize = $true
+    Add-AvifRow 5 'Scope' $note
+
+    $buttons = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $buttons.FlowDirection = 'RightToLeft'
+    $buttons.Dock = 'Fill'
+    $saveButton = [System.Windows.Forms.Button]::new()
+    $saveButton.Text = 'Save'
+    $saveButton.AutoSize = $true
+    $cancelButton = [System.Windows.Forms.Button]::new()
+    $cancelButton.Text = 'Cancel'
+    $cancelButton.AutoSize = $true
+    $cancelButton.DialogResult = 'Cancel'
+    $buttons.Controls.AddRange(@($cancelButton, $saveButton))
+    $avifTable.Controls.Add($buttons, 0, 6)
+    $avifTable.SetColumnSpan($buttons, 2)
+    $avifForm.AcceptButton = $saveButton
+    $avifForm.CancelButton = $cancelButton
+
+    $updateControls = {
+        $quality.Enabled = $qualityEnabled.Checked
+        $maximumBytes.Enabled = $maximumEnabled.Checked
+        $stepEnabled = $qualityEnabled.Checked -and $maximumEnabled.Checked
+        $stepLabel.Enabled = $stepEnabled
+        $qualityStep.Enabled = $stepEnabled
+        $sharpYuv.Enabled = ([string]$yuvBox.SelectedItem -eq '420')
+    }
+    $qualityEnabled.Add_CheckedChanged($updateControls)
+    $maximumEnabled.Add_CheckedChanged($updateControls)
+    $yuvBox.Add_SelectedIndexChanged($updateControls)
+    & $updateControls
+
+    $saveButton.Add_Click({
+        try {
+            if (-not $qualityEnabled.Checked -and -not $maximumEnabled.Checked) {
+                throw 'Enable Quality for color, Maximum bytes, or both.'
+            }
+            if (-not $jobsBox.Text.Trim()) { throw 'Enter a Worker jobs value.' }
+            $newAvif = @{
+                QualityEnabled = $qualityEnabled.Checked
+                Quality = [int]$quality.Value
+                QualitySearchStep = [int]$qualityStep.Value
+                MaximumBytesEnabled = $maximumEnabled.Checked
+                MaximumBytes = [int64]$maximumBytes.Value
+                Depth = [string]$depthBox.SelectedItem
+                Yuv = [string]$yuvBox.SelectedItem
+                Codec = [string]$codecBox.SelectedItem
+                Speed = [string]$speedBox.SelectedItem
+                Jobs = $jobsBox.Text.Trim()
+                SharpYuv = $sharpYuv.Checked
+            }
+            $newSettings = @{
+                MagickPath = $Settings.MagickPath
+                AvifEncPath = $Settings.AvifEncPath
+                Avif = $newAvif
+            }
+            Save-AppSettings $newSettings $SettingsPath
+            $Settings.Avif = $newAvif
+            $avifForm.DialogResult = 'OK'
+            $avifForm.Close()
+        }
+        catch {
+            [System.Windows.Forms.MessageBox]::Show(
+                $avifForm, $_.Exception.Message, 'Could not save AVIF settings', 'OK', 'Error') | Out-Null
+        }
+    }.GetNewClosure())
+
+    [void]$avifForm.ShowDialog($Owner)
+    $avifForm.Dispose()
+}
+
 $form = [System.Windows.Forms.Form]::new()
 $form.Text = 'Easy Image Converter'
 $form.StartPosition = 'CenterScreen'
@@ -139,11 +360,11 @@ $table = [System.Windows.Forms.TableLayoutPanel]::new()
 $table.Dock = 'Fill'
 $table.Padding = [System.Windows.Forms.Padding]::new(12)
 $table.ColumnCount = 3
-$table.RowCount = 17
+$table.RowCount = 13
 $table.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 150))
 $table.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
 $table.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 90))
-for ($row = 0; $row -lt 16; $row++) {
+for ($row = 0; $row -lt 12; $row++) {
     $table.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::AutoSize))
 }
 $table.RowStyles.Add([System.Windows.Forms.RowStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
@@ -246,78 +467,6 @@ $resizeCondition.SelectedItem = 'Always'
 Add-SettingRow 4 'Enlarge / Reduce' $resizeCondition
 Add-SettingRow 5 'Scaling method' $resizeFilter
 
-$quality = [System.Windows.Forms.NumericUpDown]::new()
-$quality.Minimum = 0
-$quality.Maximum = 100
-$quality.Value = 60
-$qualityPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
-$qualityPanel.AutoSize = $true
-$qualityEnabled = [System.Windows.Forms.CheckBox]::new()
-$qualityEnabled.Text = 'Enabled'
-$qualityEnabled.Checked = $true
-$qualityStepLabel = [System.Windows.Forms.Label]::new()
-$qualityStepLabel.Text = 'Search step:'
-$qualityStepLabel.AutoSize = $true
-$qualityStepLabel.Margin = [System.Windows.Forms.Padding]::new(16, 7, 2, 0)
-$qualitySearchStep = [System.Windows.Forms.NumericUpDown]::new()
-$qualitySearchStep.Minimum = 1
-$qualitySearchStep.Maximum = 100
-$qualitySearchStep.Value = 5
-$qualitySearchStep.Width = 70
-$qualityPanel.Controls.Add($qualityEnabled)
-$qualityPanel.Controls.Add($quality)
-$qualityPanel.Controls.Add($qualityStepLabel)
-$qualityPanel.Controls.Add($qualitySearchStep)
-Add-SettingRow 6 'Quality for color' $qualityPanel
-
-$maximumBytes = [System.Windows.Forms.NumericUpDown]::new()
-$maximumBytes.Minimum = 1
-$maximumBytes.Maximum = 2000000000
-$maximumBytes.Value = 100000
-$maximumBytes.ThousandsSeparator = $true
-$maximumBytesPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
-$maximumBytesPanel.AutoSize = $true
-$maximumBytesEnabled = [System.Windows.Forms.CheckBox]::new()
-$maximumBytesEnabled.Text = 'Enabled'
-$maximumBytesEnabled.Checked = $true
-$maximumBytesPanel.Controls.Add($maximumBytesEnabled)
-$maximumBytesPanel.Controls.Add($maximumBytes)
-Add-SettingRow 7 'Maximum bytes' $maximumBytesPanel
-
-$encodingPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
-$encodingPanel.AutoSize = $true
-$encodingPanel.WrapContents = $false
-foreach ($item in @(
-    @('Depth', @('8', '10', '12'), '10'),
-    @('YUV', @('444', '422', '420', '400'), '420'),
-    @('Codec', @('aom'), 'aom'),
-    @('Speed', (0..10 | ForEach-Object { [string]$_ }), '0')
-)) {
-    $encodingPanel.Controls.Add([System.Windows.Forms.Label]@{ Text = $item[0]; AutoSize = $true; Margin = [System.Windows.Forms.Padding]::new(8, 8, 2, 0) })
-    $combo = [System.Windows.Forms.ComboBox]::new()
-    $combo.DropDownStyle = 'DropDownList'
-    [void]$combo.Items.AddRange([object[]]$item[1])
-    $combo.SelectedItem = $item[2]
-    $combo.Width = 75
-    $encodingPanel.Controls.Add($combo)
-    switch ($item[0]) {
-        'Depth' { $depthBox = $combo }
-        'YUV' { $yuvBox = $combo }
-        'Codec' { $codecBox = $combo }
-        'Speed' { $speedBox = $combo }
-    }
-}
-Add-SettingRow 8 'Encoding' $encodingPanel
-
-$jobsBox = [System.Windows.Forms.TextBox]::new()
-$jobsBox.Text = 'all'
-Add-SettingRow 9 'Worker jobs' $jobsBox
-
-$sharpYuv = [System.Windows.Forms.CheckBox]::new()
-$sharpYuv.Text = 'Use SharpYUV for YUV 4:2:0'
-$sharpYuv.Checked = $true
-Add-SettingRow 10 'Chroma conversion' $sharpYuv
-
 $alphaPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $alphaPanel.AutoSize = $true
 $removeAlpha = [System.Windows.Forms.CheckBox]::new()
@@ -328,7 +477,7 @@ $backgroundBox.Text = 'white'
 $backgroundBox.Width = 160
 $alphaPanel.Controls.Add($removeAlpha)
 $alphaPanel.Controls.Add($backgroundBox)
-Add-SettingRow 11 'Alpha' $alphaPanel
+Add-SettingRow 6 'Alpha' $alphaPanel
 
 $metadataPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $metadataPanel.AutoSize = $true
@@ -349,7 +498,21 @@ foreach ($item in @(
     $metadataPanel.Controls.Add($checkBox)
     $metadataControls[$item[0]] = $checkBox
 }
-Add-SettingRow 12 'Keep metadata' $metadataPanel
+Add-SettingRow 7 'Keep metadata' $metadataPanel
+
+$formatPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
+$formatPanel.AutoSize = $true
+$formatPanel.WrapContents = $false
+$formatBox = [System.Windows.Forms.ComboBox]::new()
+$formatBox.DropDownStyle = 'DropDownList'
+[void]$formatBox.Items.AddRange([object[]]@('Same as original', 'AVIF - AVIF'))
+$formatBox.SelectedItem = 'AVIF - AVIF'
+$formatBox.Width = 260
+$formatSettingsButton = [System.Windows.Forms.Button]::new()
+$formatSettingsButton.Text = 'Settings...'
+$formatSettingsButton.AutoSize = $true
+$formatPanel.Controls.AddRange(@($formatBox, $formatSettingsButton))
+Add-SettingRow 8 'Format' $formatPanel
 
 $outputPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $outputPanel.AutoSize = $true
@@ -364,7 +527,7 @@ $collisionBox.DropDownStyle = 'DropDownList'
 $collisionBox.SelectedItem = 'Add number'
 $collisionBox.Width = 110
 $outputPanel.Controls.AddRange(@($templateLabel, $templateBox, $collisionLabel, $collisionBox))
-Add-SettingRow 13 'Output naming' $outputPanel
+Add-SettingRow 9 'Output naming' $outputPanel
 
 $buttonPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $buttonPanel.FlowDirection = 'LeftToRight'
@@ -382,12 +545,12 @@ $wrapLog.Margin = [System.Windows.Forms.Padding]::new(16, 6, 0, 0)
 $buttonPanel.Controls.Add($convertButton)
 $buttonPanel.Controls.Add($openOutputButton)
 $buttonPanel.Controls.Add($wrapLog)
-Add-SettingRow 14 'Action' $buttonPanel
+Add-SettingRow 10 'Action' $buttonPanel
 
 $statusLabel = [System.Windows.Forms.Label]::new()
 $statusLabel.Text = 'Ready.'
 $statusLabel.AutoSize = $true
-Add-SettingRow 15 'Status' $statusLabel
+Add-SettingRow 11 'Status' $statusLabel
 
 $logBox = [System.Windows.Forms.TextBox]::new()
 $logBox.Multiline = $true
@@ -395,7 +558,7 @@ $logBox.ReadOnly = $true
 $logBox.ScrollBars = 'Both'
 $logBox.WordWrap = $false
 $logBox.Dock = 'Fill'
-$table.Controls.Add($logBox, 0, 16)
+$table.Controls.Add($logBox, 0, 12)
 $table.SetColumnSpan($logBox, 3)
 
 $menuStrip = [System.Windows.Forms.MenuStrip]::new()
@@ -463,16 +626,7 @@ $keepRatio.Add_CheckedChanged({
 })
 $divisibleLabel.Enabled = $false
 $divisibleBy.Enabled = $false
-$updateQualityControls = {
-    $quality.Enabled = $qualityEnabled.Checked
-    $maximumBytes.Enabled = $maximumBytesEnabled.Checked
-    $searchEnabled = $qualityEnabled.Checked -and $maximumBytesEnabled.Checked
-    $qualityStepLabel.Enabled = $searchEnabled
-    $qualitySearchStep.Enabled = $searchEnabled
-}
-$qualityEnabled.Add_CheckedChanged($updateQualityControls)
-$maximumBytesEnabled.Add_CheckedChanged($updateQualityControls)
-& $updateQualityControls
+$formatSettingsButton.Add_Click({ Show-AvifSettingsDialog $appSettings $appSettingsPath $form })
 
 $openOutputButton.Add_Click({
     if ($outputBox.Text -and (Test-Path -LiteralPath $outputBox.Text)) { Start-Process explorer.exe $outputBox.Text }
@@ -556,6 +710,7 @@ $convertButton.Add_Click({
     $settings = @{
         InputPaths = [string[]]$inputBox.Tag
         OutputDirectory = $outputBox.Text
+        OutputFormat = if ([string]$formatBox.SelectedItem -eq 'Same as original') { 'Same' } else { 'Avif' }
         MagickPath = $appSettings.MagickPath
         AvifEncPath = $appSettings.AvifEncPath
         TargetMegapixels = [double]$totalPixels.Value
@@ -565,17 +720,17 @@ $convertButton.Add_Click({
         ResizeFilter = [string]$resizeFilter.SelectedItem
         FilenameTemplate = $templateBox.Text
         CollisionPolicy = [string]$collisionBox.SelectedItem
-        QualityEnabled = $qualityEnabled.Checked
-        Quality = [int]$quality.Value
-        QualitySearchStep = [int]$qualitySearchStep.Value
-        MaximumBytesEnabled = $maximumBytesEnabled.Checked
-        MaximumBytes = [int64]$maximumBytes.Value
-        Depth = [string]$depthBox.SelectedItem
-        Yuv = [string]$yuvBox.SelectedItem
-        Codec = [string]$codecBox.SelectedItem
-        Speed = [string]$speedBox.SelectedItem
-        Jobs = $jobsBox.Text
-        SharpYuv = $sharpYuv.Checked
+        QualityEnabled = [bool]$appSettings.Avif.QualityEnabled
+        Quality = [int]$appSettings.Avif.Quality
+        QualitySearchStep = [int]$appSettings.Avif.QualitySearchStep
+        MaximumBytesEnabled = [bool]$appSettings.Avif.MaximumBytesEnabled
+        MaximumBytes = [int64]$appSettings.Avif.MaximumBytes
+        Depth = [string]$appSettings.Avif.Depth
+        Yuv = [string]$appSettings.Avif.Yuv
+        Codec = [string]$appSettings.Avif.Codec
+        Speed = [string]$appSettings.Avif.Speed
+        Jobs = [string]$appSettings.Avif.Jobs
+        SharpYuv = [bool]$appSettings.Avif.SharpYuv
         RemoveAlpha = $removeAlpha.Checked
         BackgroundColor = $backgroundBox.Text
         PreserveIcc = $metadataControls.Icc.Checked
@@ -594,8 +749,20 @@ $convertButton.Add_Click({
         if (-not $appSettings.AvifEncPath -or -not (Test-Path -LiteralPath $appSettings.AvifEncPath -PathType Leaf)) {
             throw 'Configure a valid avifenc.exe path in Tools > Settings.'
         }
+        if ([string]$formatBox.SelectedItem -eq 'Same as original') {
+            $unsupportedInputs = @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -ine '.avif' })
+            if ($unsupportedInputs.Count -gt 0) {
+                $unsupportedFormats = @($unsupportedInputs | ForEach-Object {
+                    $extension = [System.IO.Path]::GetExtension($_)
+                    if ($extension) { $extension.ToLowerInvariant() } else { '(no extension)' }
+                } | Sort-Object -Unique)
+                throw "Same as original is not available for: $($unsupportedFormats -join ', '). Only AVIF output is currently supported."
+            }
+        }
         if (-not $templateBox.Text.Trim()) { throw 'Enter a filename template.' }
-        if (-not $qualityEnabled.Checked -and -not $maximumBytesEnabled.Checked) { throw 'Enable Quality for color, Maximum bytes, or both.' }
+        if (-not [bool]$appSettings.Avif.QualityEnabled -and -not [bool]$appSettings.Avif.MaximumBytesEnabled) {
+            throw 'Click Settings next to Format and enable Quality for color, Maximum bytes, or both.'
+        }
         $workerState.Directory = Join-Path ([System.IO.Path]::GetTempPath()) ("EasyImageConverter-GUI-" + [guid]::NewGuid().ToString('N'))
         [System.IO.Directory]::CreateDirectory($workerState.Directory) | Out-Null
         $settingsPath = Join-Path $workerState.Directory 'settings.json'
