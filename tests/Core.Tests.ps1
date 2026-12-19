@@ -11,9 +11,13 @@ Assert-Equal 1024 $square.Width 'Square width.'
 Assert-Equal 1024 $square.Height 'Square height.'
 
 $strict = Get-TargetDimensions -SourceWidth 1920 -SourceHeight 1080 -TargetPixels 1048576 -KeepRatio $true -DivisibleBy 8
-Assert-Equal 1360 $strict.Width 'Strict-ratio width.'
-Assert-Equal 765 $strict.Height 'Strict-ratio height.'
-Assert-Equal ($strict.Width * 9) ($strict.Height * 16) 'Strict ratio.'
+Assert-Equal 1365 $strict.Width 'Ratio-preserving width.'
+Assert-Equal 768 $strict.Height 'Ratio-preserving height.'
+
+$coprime = Get-TargetDimensions -SourceWidth 2058 -SourceHeight 1067 -TargetPixels 1048576 -KeepRatio $true -DivisibleBy 8
+Assert-Equal 1422 $coprime.Width 'Coprime-ratio width.'
+Assert-Equal 737 $coprime.Height 'Coprime-ratio height.'
+if ([math]::Abs(($coprime.Width * $coprime.Height) - 1048576) -gt 2048) { throw 'Coprime resize missed the target pixel count.' }
 
 $rounded = Get-TargetDimensions -SourceWidth 1920 -SourceHeight 1080 -TargetPixels 1048576 -KeepRatio $false -DivisibleBy 8
 Assert-Equal 1368 $rounded.Width 'Divisible width.'

@@ -9,7 +9,14 @@ Set-StrictMode -Version Latest
 
 function Write-ConversionLog {
     param([string]$Message)
-    Add-Content -LiteralPath $LogPath -Value $Message -Encoding UTF8
+
+    $stream = [System.IO.FileStream]::new($LogPath, 'Append', 'Write', 'ReadWrite')
+    try {
+        $writer = [System.IO.StreamWriter]::new($stream, [System.Text.UTF8Encoding]::new($false))
+        try { $writer.WriteLine($Message) }
+        finally { $writer.Dispose() }
+    }
+    finally { $stream.Dispose() }
 }
 
 try {

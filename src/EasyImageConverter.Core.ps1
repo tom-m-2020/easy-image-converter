@@ -50,17 +50,6 @@ function Invoke-NativeTool {
     }
 }
 
-function Get-GreatestCommonDivisor {
-    param([int64]$A, [int64]$B)
-
-    while ($B -ne 0) {
-        $remainder = $A % $B
-        $A = $B
-        $B = $remainder
-    }
-    return [math]::Abs($A)
-}
-
 function Get-TargetDimensions {
     param(
         [Parameter(Mandatory)][int]$SourceWidth,
@@ -77,13 +66,9 @@ function Get-TargetDimensions {
 
     $scale = [math]::Sqrt($TargetPixels / ([double]$SourceWidth * $SourceHeight))
     if ($KeepRatio) {
-        $divisor = Get-GreatestCommonDivisor $SourceWidth $SourceHeight
-        $ratioWidth = [int64]($SourceWidth / $divisor)
-        $ratioHeight = [int64]($SourceHeight / $divisor)
-        $multiple = [math]::Max(1, [int64][math]::Round([math]::Sqrt($TargetPixels / ([double]$ratioWidth * $ratioHeight))))
         return [pscustomobject]@{
-            Width = [int]($ratioWidth * $multiple)
-            Height = [int]($ratioHeight * $multiple)
+            Width = [math]::Max(1, [int][math]::Round($SourceWidth * $scale))
+            Height = [math]::Max(1, [int][math]::Round($SourceHeight * $scale))
         }
     }
 
@@ -313,8 +298,38 @@ function Invoke-AvifConversion {
                 return [pscustomobject]@{ Skipped = $false; Failed = $false; InputPath = $inputPath; Quality = $selectedQuality; Bytes = $candidateBytes; OutputPath = $outputPath; Width = $dimensions.Width; Height = $dimensions.Height }
             }
 
-            & $Log "Selected quality exceeds $maximumBytes bytes; searching lower qualities."
-            $high = $selectedQuality - 1
+            $searchStep = [math]::Max(1, [int]$Settings.QualitySearchStep)
+            & $Log "Selected quality exceeds $maximumBytes bytes; stepping down by $searchStep to bracket the limit."
+            $upperTooLarge = $selectedQuality
+            $probeQuality = [math]::Max(0, $selectedQuality - $searchStep)
+
+            while ($selectedQuality -gt 0) {
+                if (Test-Path -LiteralPath $candidatePath) {
+                    Remove-Item -LiteralPath $candidatePath -Force
+                }
+                & $Log "Testing step quality $probeQuality..."
+                $arguments = $commonArguments + @('--qcolor', [string]$probeQuality, '--', $intermediatePath, $candidatePath)
+                Invoke-NativeTool -FilePath $Settings.AvifEncPath -Arguments $arguments -Log $Log
+                $candidateBytes = (Get-Item -LiteralPath $candidatePath).Length
+                & $Log "Quality $probeQuality produced $candidateBytes bytes."
+
+                if ($candidateBytes -le $maximumBytes) {
+                    Copy-Item -LiteralPath $candidatePath -Destination $bestPath -Force
+                    $bestQuality = $probeQuality
+                    $low = $probeQuality + 1
+                    $high = $upperTooLarge - 1
+                    & $Log "Limit bracketed between fitting quality $probeQuality and oversized quality $upperTooLarge; refining qualities $low through $high."
+                    break
+                }
+                if ($probeQuality -eq 0) {
+                    $high = -1
+                    break
+                }
+                $upperTooLarge = $probeQuality
+                $probeQuality = [math]::Max(0, $probeQuality - $searchStep)
+            }
+
+            if ($selectedQuality -eq 0) { $high = -1 }
         }
 
         while ($low -le $high) {

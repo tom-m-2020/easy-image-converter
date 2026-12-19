@@ -101,7 +101,7 @@ Add-SettingRow 4 'Target MP (1 MP = 1024²)' $totalPixels
 $dimensionPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
 $dimensionPanel.AutoSize = $true
 $keepRatio = [System.Windows.Forms.CheckBox]::new()
-$keepRatio.Text = 'Keep ratio exactly'
+$keepRatio.Text = 'Keep ratio'
 $keepRatio.Checked = $true
 $divisibleLabel = [System.Windows.Forms.Label]::new()
 $divisibleLabel.Text = 'Divisible by:'
@@ -130,8 +130,19 @@ $qualityPanel.AutoSize = $true
 $qualityEnabled = [System.Windows.Forms.CheckBox]::new()
 $qualityEnabled.Text = 'Enabled'
 $qualityEnabled.Checked = $true
+$qualityStepLabel = [System.Windows.Forms.Label]::new()
+$qualityStepLabel.Text = 'Search step:'
+$qualityStepLabel.AutoSize = $true
+$qualityStepLabel.Margin = [System.Windows.Forms.Padding]::new(16, 7, 2, 0)
+$qualitySearchStep = [System.Windows.Forms.NumericUpDown]::new()
+$qualitySearchStep.Minimum = 1
+$qualitySearchStep.Maximum = 100
+$qualitySearchStep.Value = 5
+$qualitySearchStep.Width = 70
 $qualityPanel.Controls.Add($qualityEnabled)
 $qualityPanel.Controls.Add($quality)
+$qualityPanel.Controls.Add($qualityStepLabel)
+$qualityPanel.Controls.Add($qualitySearchStep)
 Add-SettingRow 7 'Quality for color' $qualityPanel
 
 $maximumBytes = [System.Windows.Forms.NumericUpDown]::new()
@@ -274,8 +285,16 @@ $keepRatio.Add_CheckedChanged({
 })
 $divisibleLabel.Enabled = $false
 $divisibleBy.Enabled = $false
-$qualityEnabled.Add_CheckedChanged({ $quality.Enabled = $qualityEnabled.Checked })
-$maximumBytesEnabled.Add_CheckedChanged({ $maximumBytes.Enabled = $maximumBytesEnabled.Checked })
+$updateQualityControls = {
+    $quality.Enabled = $qualityEnabled.Checked
+    $maximumBytes.Enabled = $maximumBytesEnabled.Checked
+    $searchEnabled = $qualityEnabled.Checked -and $maximumBytesEnabled.Checked
+    $qualityStepLabel.Enabled = $searchEnabled
+    $qualitySearchStep.Enabled = $searchEnabled
+}
+$qualityEnabled.Add_CheckedChanged($updateQualityControls)
+$maximumBytesEnabled.Add_CheckedChanged($updateQualityControls)
+& $updateQualityControls
 
 $openOutputButton.Add_Click({
     if ($outputBox.Text -and (Test-Path -LiteralPath $outputBox.Text)) { Start-Process explorer.exe $outputBox.Text }
@@ -293,17 +312,31 @@ $workerTimer = [System.Windows.Forms.Timer]::new()
 $workerTimer.Interval = 250
 $workerTimer.Add_Tick({
     if ($workerState.LogPath -and (Test-Path -LiteralPath $workerState.LogPath)) {
-        $stream = [System.IO.File]::Open($workerState.LogPath, 'Open', 'Read', 'ReadWrite')
+        $stream = $null
         try {
-            if ($stream.Length -gt $workerState.LogLength) {
+            $stream = [System.IO.File]::Open($workerState.LogPath, 'Open', 'Read', 'ReadWrite')
+            $availableBytes = $stream.Length - $workerState.LogLength
+            if ($availableBytes -gt 0) {
                 $stream.Position = $workerState.LogLength
-                $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::UTF8, $true, 1024, $true)
-                try { $logBox.AppendText($reader.ReadToEnd()) }
-                finally { $reader.Dispose() }
-                $workerState.LogLength = $stream.Position
+                $buffer = [byte[]]::new([int]$availableBytes)
+                $bytesRead = 0
+                while ($bytesRead -lt $buffer.Length) {
+                    $count = $stream.Read($buffer, $bytesRead, $buffer.Length - $bytesRead)
+                    if ($count -eq 0) { break }
+                    $bytesRead += $count
+                }
+                if ($bytesRead -gt 0) {
+                    $logBox.AppendText([System.Text.Encoding]::UTF8.GetString($buffer, 0, $bytesRead))
+                    $workerState.LogLength += $bytesRead
+                }
             }
         }
-        finally { $stream.Dispose() }
+        catch [System.IO.IOException] {
+            # The next timer tick retries without advancing the log offset.
+        }
+        finally {
+            if ($stream) { $stream.Dispose() }
+        }
     }
 
     if ($workerState.Process -and $workerState.Process.HasExited) {
@@ -355,6 +388,7 @@ $convertButton.Add_Click({
         CollisionPolicy = [string]$collisionBox.SelectedItem
         QualityEnabled = $qualityEnabled.Checked
         Quality = [int]$quality.Value
+        QualitySearchStep = [int]$qualitySearchStep.Value
         MaximumBytesEnabled = $maximumBytesEnabled.Checked
         MaximumBytes = [int64]$maximumBytes.Value
         Depth = [string]$depthBox.SelectedItem

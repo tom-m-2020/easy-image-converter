@@ -6,7 +6,7 @@ A small Windows GUI for repeatable, metadata-aware AVIF conversion with ImageMag
 
 - Select and convert multiple images in one batch.
 - Resize once from each source image using a floating-point MP target where 1 MP is 1,048,576 pixels.
-- Strictly preserve the reduced integer aspect ratio, or round each dimension to a configurable multiple.
+- Preserve the source aspect ratio to the nearest representable integer-pixel dimensions, or round each dimension to a configurable multiple.
 - Choose Lanczos, Mitchell, Catrom, Triangle, Point, or Box resampling.
 - Optionally remove alpha against an explicit background color.
 - Explicitly preserve selected ICC, EXIF, and XMP payloads.
@@ -30,15 +30,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\EasyImageConverter.ps1
 The quality and byte controls have independent enable checkboxes:
 
 - Quality only encodes once at the selected `--qcolor` value.
-- Quality plus maximum bytes tries the selected quality first. It stops if that file fits; otherwise it binary-searches only lower qualities.
+- Quality plus maximum bytes tries the selected quality first. It stops if that file fits; otherwise it decreases by the selected search step until a fitting quality brackets the limit, then binary-searches the untested qualities inside that final bracket.
 - Maximum bytes only binary-searches qualities 0 through 100 for the highest result within the strict limit.
 - Disabling both is rejected because it leaves no encoding-quality policy.
 
-Combined mode has no fixed decrement. After an oversized selected-quality encode, it binary-searches the lower integer range: test the midpoint, discard the impossible half, and repeat until no untested integer quality remains. Native ImageMagick and `avifenc` output is merged and streamed into the status log while each command runs.
+The combined-mode search step defaults to 5 and accepts values from 1 through 100. A step of 1 is a descending linear search; larger steps bracket the limit faster and then use binary refinement. Byte-only mode continues to binary-search the complete 0-100 range. Native ImageMagick and `avifenc` output is merged and streamed into the status log while each command runs.
 
 Filename templates support `{Filename}`, `{Extension}`, `{Index}`, `{Width}`, `{Height}`, `{MP}`, and `{ParentFolder}`. The AVIF extension is added automatically.
 
-Strict ratio mode chooses integer dimensions that are exact multiples of the source's reduced ratio. The resulting pixel count is therefore the closest representable value, not necessarily the exact MP target. When strict ratio is off, each dimension is rounded with `round(dimension / DivisibleBy) * DivisibleBy`.
+Keep ratio mode scales both source dimensions by the same factor and rounds them to the nearest whole pixels. This reaches the requested MP target closely, but exact rational equality is impossible for many resized integer dimensions. When Keep ratio is off, each dimension is rounded with `round(dimension / DivisibleBy) * DivisibleBy`.
 
 ICC, EXIF, and XMP use AVIF's standard metadata payloads. Parameters, prompt, and workflow are preserved as custom XMP fields; software expecting the original PNG text-chunk locations may not automatically recognize them.
 

@@ -33,7 +33,7 @@ try {
         OutputDirectory = $testDirectory; MagickPath = 'fake-magick'; AvifEncPath = 'fake-avifenc'
         TargetMegapixels = 0; KeepRatio = $false; DivisibleBy = 1; ResizeFilter = 'Lanczos'
         FilenameTemplate = '{Filename}_{Index}'; CollisionPolicy = 'Overwrite'
-        QualityEnabled = $true; Quality = 60; MaximumBytesEnabled = $true; MaximumBytes = 8000
+        QualityEnabled = $true; Quality = 60; QualitySearchStep = 5; MaximumBytesEnabled = $true; MaximumBytes = 8000
         Depth = '10'; Yuv = '420'; Codec = 'aom'; Speed = '0'; Jobs = 'all'; SharpYuv = $true
         RemoveAlpha = $true; BackgroundColor = 'white'
         PreserveIcc = $false; PreserveExif = $false; PreserveXmp = $false
@@ -50,6 +50,7 @@ try {
     $result = Invoke-AvifConversion -Settings $settings -InputPath $inputPath -Index 1
     Assert-Equal 55 $result.Quality 'Combined mode lowered quality.'
     Assert-Equal 60 $script:testedQualities[0] 'Combined mode first attempt.'
+    Assert-Equal 55 $script:testedQualities[1] 'Combined mode first step.'
     if (@($script:testedQualities | Where-Object { $_ -ge 60 }).Count -ne 1) { throw 'Combined mode searched outside the lower-quality range.' }
 
     $settings.QualityEnabled = $false
