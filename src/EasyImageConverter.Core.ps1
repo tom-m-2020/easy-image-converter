@@ -280,6 +280,161 @@ function Invoke-PngConversion {
     }
 }
 
+function Invoke-WebpConversion {
+    param(
+        [Parameter(Mandatory)][hashtable]$Settings,
+        [Parameter(Mandatory)][string]$InputPath,
+        [Parameter(Mandatory)][int]$Index,
+        [scriptblock]$Log = { param($Message) }
+    )
+
+    $inputPath = [System.IO.Path]::GetFullPath($InputPath)
+    if (-not (Test-Path -LiteralPath $inputPath -PathType Leaf)) { throw "Input image not found: $inputPath" }
+
+    $outputDirectory = [System.IO.Path]::GetFullPath([string]$Settings.OutputDirectory)
+    [System.IO.Directory]::CreateDirectory($outputDirectory) | Out-Null
+    $sourceDimensions = Get-ImageDimensions -MagickPath $Settings.MagickPath -InputPath $inputPath -Log $Log
+    $targetPixels = [int64][math]::Round([double]$Settings.TargetMegapixels * 1048576)
+    $sourcePixels = [int64]$sourceDimensions.Width * $sourceDimensions.Height
+    switch ([string]$Settings.ResizeCondition) {
+        'Always' { }
+        'Reduce only' { if ($sourcePixels -le $targetPixels) { $targetPixels = 0 } }
+        'Enlarge only' { if ($sourcePixels -ge $targetPixels) { $targetPixels = 0 } }
+        default { throw "Unknown Enlarge / Reduce mode: $($Settings.ResizeCondition)" }
+    }
+    $dimensions = Get-TargetDimensions -SourceWidth $sourceDimensions.Width -SourceHeight $sourceDimensions.Height -TargetPixels $targetPixels -KeepRatio ([bool]$Settings.KeepRatio) -DivisibleBy ([int]$Settings.DivisibleBy)
+    $fileName = Get-SafeOutputName -Template ([string]$Settings.FilenameTemplate) -InputPath $inputPath -Index $Index -Width $dimensions.Width -Height $dimensions.Height -OutputExtension '.webp'
+    $outputPath = Resolve-OutputPath -OutputDirectory $outputDirectory -FileName $fileName -CollisionPolicy ([string]$Settings.CollisionPolicy)
+    if (-not $outputPath) {
+        & $Log "Skipped existing output: $fileName"
+        return [pscustomobject]@{ Skipped = $true; Failed = $false; InputPath = $inputPath; OutputPath = $null; Width = $dimensions.Width; Height = $dimensions.Height }
+    }
+
+    $quality = [int]$Settings.WebpQuality
+    $method = [int]$Settings.WebpMethod
+    $filterStrength = [int]$Settings.WebpFilterStrength
+    $filterSharpness = [int]$Settings.WebpFilterSharpness
+    if ($quality -lt 0 -or $quality -gt 100) { throw 'WebP quality must be between 0 and 100.' }
+    if ($method -lt 0 -or $method -gt 6) { throw 'WebP compression method must be between 0 and 6.' }
+    if ($filterStrength -lt 0 -or $filterStrength -gt 100) { throw 'WebP filter strength must be between 0 and 100.' }
+    if ($filterSharpness -lt 0 -or $filterSharpness -gt 7) { throw 'WebP filter sharpness must be between 0 and 7.' }
+
+    $lossless = [bool]$Settings.WebpLossless
+    $qualityEnabled = [bool]$Settings.WebpQualityEnabled
+    $fileSizeEnabled = [bool]$Settings.WebpFileSizeEnabled
+    $targetBytes = [int64]$Settings.WebpFileSizeKb * 1000
+    if (-not $lossless -and -not $qualityEnabled -and -not $fileSizeEnabled) { throw 'WebP Quality and File size cannot both be disabled.' }
+    if ($fileSizeEnabled -and $targetBytes -lt 1) { throw 'WebP File size must be at least 1 kB.' }
+
+    $temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("EasyImageConverter-" + [guid]::NewGuid().ToString('N'))
+    [System.IO.Directory]::CreateDirectory($temporaryDirectory) | Out-Null
+    try {
+        & $Log "[$Index] $inputPath -> $outputPath ($($dimensions.Width)x$($dimensions.Height))"
+
+        $profilePaths = @()
+        foreach ($profile in @(@('PreserveIcc', 'icc'), @('PreserveExif', 'exif'))) {
+            if ([bool]$Settings[$profile[0]] -and (Test-ImageHasProfile -MagickPath $Settings.MagickPath -InputPath $inputPath -ProfileName $profile[1] -Log $Log)) {
+                $profilePath = Join-Path $temporaryDirectory ("metadata." + $profile[1])
+                Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments @($inputPath, ($profile[1] + ':' + $profilePath)) -Log $Log
+                $profilePaths += $profilePath
+            }
+        }
+
+        $sourceXmpPath = $null
+        if ([bool]$Settings.PreserveXmp -and (Test-ImageHasProfile -MagickPath $Settings.MagickPath -InputPath $inputPath -ProfileName 'xmp' -Log $Log)) {
+            $sourceXmpPath = Join-Path $temporaryDirectory 'source.xmp'
+            Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments @($inputPath, "xmp:$sourceXmpPath") -Log $Log
+        }
+        $customFields = @{}
+        foreach ($field in @(@('PreserveParameters', 'parameters'), @('PreservePrompt', 'prompt'), @('PreserveWorkflow', 'workflow'))) {
+            if ([bool]$Settings[$field[0]]) {
+                $customFields[$field[1]] = Get-ImageTextProperty -MagickPath $Settings.MagickPath -InputPath $inputPath -Name $field[1] -Log $Log
+            }
+        }
+        if ($sourceXmpPath -or ($customFields.Values | Where-Object { $null -ne $_ })) {
+            $finalXmpPath = Join-Path $temporaryDirectory 'metadata.xmp'
+            Add-CustomFieldsToXmp -ExistingXmpPath $sourceXmpPath -OutputPath $finalXmpPath -Fields $customFields
+            $profilePaths += $finalXmpPath
+        }
+
+        $intermediatePath = Join-Path $temporaryDirectory 'intermediate.png'
+        $stageArguments = @($inputPath, '-filter', [string]$Settings.ResizeFilter)
+        if ($targetPixels -gt 0) { $stageArguments += @('-resize', "$($dimensions.Width)x$($dimensions.Height)!") }
+        if ([bool]$Settings.RemoveAlpha) {
+            $stageArguments += @('-background', [string]$Settings.BackgroundColor, '-alpha', 'remove', '-alpha', 'off')
+        }
+        $stageArguments += @('-strip', $intermediatePath)
+        Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments $stageArguments -Log $Log
+
+        $sharpYuvValue = ([bool]$Settings.WebpSharpYuv).ToString().ToLowerInvariant()
+        $commonArguments = @($intermediatePath, '-strip')
+        foreach ($profilePath in $profilePaths) { $commonArguments += @('-profile', $profilePath) }
+        $commonArguments += @('-define', "webp:method=$method")
+        if (-not $lossless) {
+            $commonArguments += @(
+            '-define', "webp:filter-strength=$filterStrength",
+            '-define', "webp:filter-sharpness=$filterSharpness",
+            '-define', "webp:use-sharp-yuv=$sharpYuvValue"
+            )
+        }
+
+        $candidatePath = Join-Path $temporaryDirectory 'candidate.webp'
+        $bestPath = Join-Path $temporaryDirectory 'best.webp'
+        if ($lossless) {
+            & $Log 'Encoding exact lossless WebP...'
+            Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments ($commonArguments + @('-quality', '100', '-define', 'webp:lossless=true', $candidatePath)) -Log $Log
+            Copy-Item -LiteralPath $candidatePath -Destination $outputPath -Force
+            $bytes = (Get-Item -LiteralPath $outputPath).Length
+            & $Log "Wrote lossless WebP: $outputPath ($bytes bytes)."
+            return [pscustomobject]@{ Skipped = $false; Failed = $false; InputPath = $inputPath; Bytes = $bytes; OutputPath = $outputPath; Width = $dimensions.Width; Height = $dimensions.Height; Lossless = $true }
+        }
+
+        if (-not $qualityEnabled) {
+            & $Log "Encoding WebP with native ImageMagick target size $targetBytes bytes..."
+            Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments ($commonArguments + @('-define', 'webp:lossless=false', '-define', "webp:target-size=$targetBytes", $candidatePath)) -Log $Log
+            Copy-Item -LiteralPath $candidatePath -Destination $outputPath -Force
+            $bytes = (Get-Item -LiteralPath $outputPath).Length
+            & $Log "Wrote WebP: $outputPath ($bytes bytes; native target $targetBytes bytes)."
+            return [pscustomobject]@{ Skipped = $false; Failed = $false; InputPath = $inputPath; Bytes = $bytes; OutputPath = $outputPath; Width = $dimensions.Width; Height = $dimensions.Height }
+        }
+
+        & $Log "Testing selected WebP quality $quality..."
+        Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments ($commonArguments + @('-quality', [string]$quality, '-define', 'webp:lossless=false', $candidatePath)) -Log $Log
+        $candidateBytes = (Get-Item -LiteralPath $candidatePath).Length
+        & $Log "WebP quality $quality produced $candidateBytes bytes."
+        if (-not $fileSizeEnabled -or $candidateBytes -le $targetBytes) {
+            Copy-Item -LiteralPath $candidatePath -Destination $outputPath -Force
+            return [pscustomobject]@{ Skipped = $false; Failed = $false; InputPath = $inputPath; Quality = $quality; Bytes = $candidateBytes; OutputPath = $outputPath; Width = $dimensions.Width; Height = $dimensions.Height }
+        }
+
+        $low = 0
+        $high = $quality - 1
+        $bestQuality = $null
+        while ($low -le $high) {
+            $probeQuality = [int][math]::Floor(($low + $high) / 2)
+            & $Log "Testing WebP quality $probeQuality..."
+            Invoke-NativeTool -FilePath $Settings.MagickPath -Arguments ($commonArguments + @('-quality', [string]$probeQuality, '-define', 'webp:lossless=false', $candidatePath)) -Log $Log
+            $candidateBytes = (Get-Item -LiteralPath $candidatePath).Length
+            & $Log "WebP quality $probeQuality produced $candidateBytes bytes."
+            if ($candidateBytes -le $targetBytes) {
+                Copy-Item -LiteralPath $candidatePath -Destination $bestPath -Force
+                $bestQuality = $probeQuality
+                $low = $probeQuality + 1
+            }
+            else { $high = $probeQuality - 1 }
+        }
+        if ($null -eq $bestQuality) { throw "The WebP exceeds $targetBytes bytes even at quality 0. Metadata and container overhead may be too large." }
+
+        Copy-Item -LiteralPath $bestPath -Destination $outputPath -Force
+        $bytes = (Get-Item -LiteralPath $outputPath).Length
+        & $Log "Selected WebP quality $bestQuality; final size $bytes bytes."
+        return [pscustomobject]@{ Skipped = $false; Failed = $false; InputPath = $inputPath; Quality = $bestQuality; Bytes = $bytes; OutputPath = $outputPath; Width = $dimensions.Width; Height = $dimensions.Height }
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporaryDirectory) { Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force }
+    }
+}
+
 function Invoke-AvifConversion {
     param(
         [Parameter(Mandatory)][hashtable]$Settings,

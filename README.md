@@ -1,6 +1,6 @@
 # Easy Image Converter
 
-A small Windows GUI for repeatable, metadata-aware AVIF conversion with ImageMagick and libavif's `avifenc`.
+A small Windows GUI for repeatable, metadata-aware AVIF, PNG, and WebP conversion with ImageMagick and libavif's `avifenc`.
 
 ## Current workflow
 
@@ -15,7 +15,7 @@ A small Windows GUI for repeatable, metadata-aware AVIF conversion with ImageMag
 - Encode 8-, 10-, or 12-bit AVIF with explicit codec, speed, jobs, YUV, and SharpYUV settings.
 - Encode once at a selected color quality, enforce a strict complete-file byte limit, or combine both policies.
 - Name outputs from a template and choose how existing files are handled.
-- Choose explicit AVIF or PNG output, or Same as original for AVIF and PNG inputs.
+- Choose explicit AVIF, PNG, or WebP output, or Same as original for those input formats.
 - Toggle line wrapping in the live conversion log.
 
 The application does not install or modify external tools. Configure `magick.exe` and `avifenc.exe` under **Tools > Settings**. Installations on `PATH` are detected automatically when no saved path exists. Tool paths are saved in `%LOCALAPPDATA%\EasyImageConverter\settings.json`.
@@ -32,7 +32,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\EasyImageConverter.ps1
 
 The menu bar provides **File > Select images**, **File > Exit**, **Tools > Settings**, and **Help > About**. The About dialog reads its version from `app-version.json`; release packaging should use the same value as its version source.
 
-AVIF quality, byte limit, depth, YUV, codec, speed, worker jobs, and SharpYUV controls are stored under the **Format** row's **Settings** button. PNG settings provide Adam7 interlacing, zlib compression level 0-9, and Adaptive, None, Sub, Up, Average, or Paeth filtering. These saved settings are applied whenever their format is selected explicitly or resolved through Same as original. Resizing always requires re-encoding the resulting pixels; Same as original preserves the file format, not the original compressed byte stream.
+AVIF quality, byte limit, depth, YUV, codec, speed, worker jobs, and SharpYUV controls are stored under the **Format** row's **Settings** button. PNG settings provide Adam7 interlacing, zlib compression level 0-9, and Adaptive, None, Sub, Up, Average, or Paeth filtering. WebP settings provide quality, exact lossless encoding, target file size, compression method, filter strength, filter sharpness, and sharp RGB-to-YUV conversion. These saved settings are applied whenever their format is selected explicitly or resolved through Same as original. Resizing always requires re-encoding the resulting pixels; Same as original preserves the file format, not the original compressed byte stream.
+
+For WebP, file-size-only mode performs one ImageMagick encode using the native `webp:target-size` define. The value is decimal kB (100 kB = 100,000 bytes), and the native result is a target rather than a guaranteed maximum. When both WebP quality and file size are enabled, the application first tries the selected quality and, only if it is too large, binary-searches lower qualities for the highest complete output within the requested size. Lossless mode forces exact lossless WebP and disables the lossy file-size and filtering controls.
 
 PNG compression remains lossless at every compression level and filter setting. Higher compression levels generally trade more encoding time for a smaller file. PNG filters transform scanline values before zlib compression without changing the decoded pixels; Adaptive lets the encoder choose a filter rather than forcing one filter for every row.
 
@@ -53,6 +55,8 @@ Enlarge / Reduce controls whether the MP resize is applied: Always permits eithe
 
 ICC, EXIF, and XMP use AVIF's standard metadata payloads. Parameters, prompt, and workflow are preserved as custom XMP fields; software expecting the original PNG text-chunk locations may not automatically recognize them.
 
+WebP likewise preserves selected ICC, EXIF, and XMP payloads. Selected parameters, prompt, and workflow text is added to the custom XMP packet because WebP does not provide equivalent arbitrary PNG text chunks.
+
 ## Requirements
 
 - Windows PowerShell 5.1 or PowerShell 7
@@ -70,4 +74,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Core.Tests.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\QualityPolicy.Tests.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\FormatDispatch.Tests.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\PngEncoding.Tests.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\WebpEncoding.Tests.ps1
 ```

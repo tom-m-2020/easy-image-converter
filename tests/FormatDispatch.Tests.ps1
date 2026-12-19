@@ -20,7 +20,7 @@ try {
     $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
     if (-not $result.Success) { throw 'The worker did not return a batch result.' }
     if (-not $result.Results.Failed) { throw 'Same as original accepted an unsupported JPEG input.' }
-    if ($result.Results.Error -notmatch 'Supported original formats are AVIF and PNG') { throw 'The unsupported-format error was not actionable.' }
+    if ($result.Results.Error -notmatch 'Supported original formats are AVIF, PNG, and WebP') { throw 'The unsupported-format error was not actionable.' }
 
     Write-Output 'Format dispatch tests passed.'
 }

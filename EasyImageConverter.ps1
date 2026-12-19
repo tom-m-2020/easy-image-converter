@@ -41,6 +41,17 @@ $appSettings = @{
         CompressionLevel = 9
         Filter = 'Adaptive'
     }
+    Webp = @{
+        QualityEnabled = $true
+        Quality = 80
+        Lossless = $false
+        FileSizeEnabled = $false
+        FileSizeKb = 100
+        Method = 4
+        FilterStrength = 60
+        FilterSharpness = 0
+        SharpYuv = $false
+    }
 }
 if (Test-Path -LiteralPath $appSettingsPath) {
     try {
@@ -57,6 +68,12 @@ if (Test-Path -LiteralPath $appSettingsPath) {
             foreach ($name in @('Interlaced', 'CompressionLevel', 'Filter')) {
                 $property = $savedSettings.Png.PSObject.Properties[$name]
                 if ($null -ne $property) { $appSettings.Png[$name] = $property.Value }
+            }
+        }
+        if ($savedSettings.PSObject.Properties['Webp'] -and $savedSettings.Webp) {
+            foreach ($name in @('QualityEnabled', 'Quality', 'Lossless', 'FileSizeEnabled', 'FileSizeKb', 'Method', 'FilterStrength', 'FilterSharpness', 'SharpYuv')) {
+                $property = $savedSettings.Webp.PSObject.Properties[$name]
+                if ($null -ne $property) { $appSettings.Webp[$name] = $property.Value }
             }
         }
     }
@@ -91,6 +108,17 @@ function Save-AppSettings {
             Interlaced = [bool]$Settings.Png.Interlaced
             CompressionLevel = [int]$Settings.Png.CompressionLevel
             Filter = [string]$Settings.Png.Filter
+        }
+        Webp = [ordered]@{
+            QualityEnabled = [bool]$Settings.Webp.QualityEnabled
+            Quality = [int]$Settings.Webp.Quality
+            Lossless = [bool]$Settings.Webp.Lossless
+            FileSizeEnabled = [bool]$Settings.Webp.FileSizeEnabled
+            FileSizeKb = [int64]$Settings.Webp.FileSizeKb
+            Method = [int]$Settings.Webp.Method
+            FilterStrength = [int]$Settings.Webp.FilterStrength
+            FilterSharpness = [int]$Settings.Webp.FilterSharpness
+            SharpYuv = [bool]$Settings.Webp.SharpYuv
         }
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $SettingsPath -Encoding UTF8
 }
@@ -172,6 +200,7 @@ function Show-SettingsDialog {
                 AvifEncPath = $newAvifEncPath
                 Avif = $Settings.Avif
                 Png = $Settings.Png
+                Webp = $Settings.Webp
             }
             Save-AppSettings $newSettings $SettingsPath
             $Settings.MagickPath = $newMagickPath
@@ -352,6 +381,7 @@ function Show-AvifSettingsDialog {
                 AvifEncPath = $Settings.AvifEncPath
                 Avif = $newAvif
                 Png = $Settings.Png
+                Webp = $Settings.Webp
             }
             Save-AppSettings $newSettings $SettingsPath
             $Settings.Avif = $newAvif
@@ -444,6 +474,7 @@ function Show-PngSettingsDialog {
                 AvifEncPath = $Settings.AvifEncPath
                 Avif = $Settings.Avif
                 Png = $newPng
+                Webp = $Settings.Webp
             }
             Save-AppSettings $newSettings $SettingsPath
             $Settings.Png = $newPng
@@ -458,6 +489,160 @@ function Show-PngSettingsDialog {
 
     [void]$pngForm.ShowDialog($Owner)
     $pngForm.Dispose()
+}
+
+function Show-WebpSettingsDialog {
+    param([hashtable]$Settings, [string]$SettingsPath, [System.Windows.Forms.IWin32Window]$Owner)
+
+    $webpForm = [System.Windows.Forms.Form]::new()
+    $webpForm.Text = 'WebP settings'
+    $webpForm.StartPosition = 'CenterParent'
+    $webpForm.ClientSize = [System.Drawing.Size]::new(500, 310)
+    $webpForm.FormBorderStyle = 'FixedDialog'
+    $webpForm.MaximizeBox = $false
+    $webpForm.MinimizeBox = $false
+
+    $webpTable = [System.Windows.Forms.TableLayoutPanel]::new()
+    $webpTable.Dock = 'Fill'
+    $webpTable.Padding = [System.Windows.Forms.Padding]::new(12)
+    $webpTable.ColumnCount = 2
+    $webpTable.RowCount = 8
+    $webpTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Absolute, 150))
+    $webpTable.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new([System.Windows.Forms.SizeType]::Percent, 100))
+    $webpForm.Controls.Add($webpTable)
+
+    function Add-WebpRow {
+        param([int]$Row, [string]$Label, [System.Windows.Forms.Control]$Control)
+        $labelControl = [System.Windows.Forms.Label]::new()
+        $labelControl.Text = $Label
+        $labelControl.Anchor = 'Left'
+        $labelControl.AutoSize = $true
+        $Control.Dock = 'Fill'
+        $webpTable.Controls.Add($labelControl, 0, $Row)
+        $webpTable.Controls.Add($Control, 1, $Row)
+    }
+
+    $qualityPanel = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $qualityPanel.AutoSize = $true
+    $qualityEnabled = [System.Windows.Forms.CheckBox]::new()
+    $qualityEnabled.Text = 'Enabled'
+    $qualityEnabled.Checked = [bool]$Settings.Webp.QualityEnabled
+    $quality = [System.Windows.Forms.NumericUpDown]::new()
+    $quality.Minimum = 0
+    $quality.Maximum = 100
+    $quality.Value = [decimal]$Settings.Webp.Quality
+    $quality.Width = 75
+    $qualityPanel.Controls.AddRange(@($qualityEnabled, $quality))
+    Add-WebpRow 0 'Quality' $qualityPanel
+
+    $lossless = [System.Windows.Forms.CheckBox]::new()
+    $lossless.Text = 'Use exact lossless encoding'
+    $lossless.Checked = [bool]$Settings.Webp.Lossless
+    Add-WebpRow 1 'Lossless' $lossless
+
+    $fileSizePanel = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $fileSizePanel.AutoSize = $true
+    $fileSizeEnabled = [System.Windows.Forms.CheckBox]::new()
+    $fileSizeEnabled.Text = 'Enabled'
+    $fileSizeEnabled.Checked = [bool]$Settings.Webp.FileSizeEnabled
+    $fileSizeKb = [System.Windows.Forms.NumericUpDown]::new()
+    $fileSizeKb.Minimum = 1
+    $fileSizeKb.Maximum = 2000000
+    $fileSizeKb.Value = [decimal]$Settings.Webp.FileSizeKb
+    $fileSizeKb.ThousandsSeparator = $true
+    $fileSizeKb.Width = 110
+    $fileSizePanel.Controls.AddRange(@($fileSizeEnabled, $fileSizeKb))
+    Add-WebpRow 2 'File size (kB)' $fileSizePanel
+
+    $method = [System.Windows.Forms.NumericUpDown]::new()
+    $method.Minimum = 0
+    $method.Maximum = 6
+    $method.Value = [decimal]$Settings.Webp.Method
+    Add-WebpRow 3 'Compression method' $method
+
+    $filterStrength = [System.Windows.Forms.NumericUpDown]::new()
+    $filterStrength.Minimum = 0
+    $filterStrength.Maximum = 100
+    $filterStrength.Value = [decimal]$Settings.Webp.FilterStrength
+    Add-WebpRow 4 'Filter strength' $filterStrength
+
+    $filterSharpness = [System.Windows.Forms.NumericUpDown]::new()
+    $filterSharpness.Minimum = 0
+    $filterSharpness.Maximum = 7
+    $filterSharpness.Value = [decimal]$Settings.Webp.FilterSharpness
+    Add-WebpRow 5 'Filter sharpness' $filterSharpness
+
+    $sharpYuv = [System.Windows.Forms.CheckBox]::new()
+    $sharpYuv.Text = 'Use sharp RGB to YUV conversion'
+    $sharpYuv.Checked = [bool]$Settings.Webp.SharpYuv
+    Add-WebpRow 6 'Chroma conversion' $sharpYuv
+
+    $buttons = [System.Windows.Forms.FlowLayoutPanel]::new()
+    $buttons.FlowDirection = 'RightToLeft'
+    $buttons.Dock = 'Fill'
+    $saveButton = [System.Windows.Forms.Button]::new()
+    $saveButton.Text = 'Save'
+    $saveButton.AutoSize = $true
+    $cancelButton = [System.Windows.Forms.Button]::new()
+    $cancelButton.Text = 'Cancel'
+    $cancelButton.AutoSize = $true
+    $cancelButton.DialogResult = 'Cancel'
+    $buttons.Controls.AddRange(@($cancelButton, $saveButton))
+    $webpTable.Controls.Add($buttons, 0, 7)
+    $webpTable.SetColumnSpan($buttons, 2)
+    $webpForm.AcceptButton = $saveButton
+    $webpForm.CancelButton = $cancelButton
+
+    $updateControls = {
+        $qualityEnabled.Enabled = -not $lossless.Checked
+        $quality.Enabled = -not $lossless.Checked -and $qualityEnabled.Checked
+        $fileSizeEnabled.Enabled = -not $lossless.Checked
+        $fileSizeKb.Enabled = -not $lossless.Checked -and $fileSizeEnabled.Checked
+        $filterStrength.Enabled = -not $lossless.Checked
+        $filterSharpness.Enabled = -not $lossless.Checked
+        $sharpYuv.Enabled = -not $lossless.Checked
+    }
+    $qualityEnabled.Add_CheckedChanged($updateControls)
+    $fileSizeEnabled.Add_CheckedChanged($updateControls)
+    $lossless.Add_CheckedChanged($updateControls)
+    & $updateControls
+
+    $saveButton.Add_Click({
+        try {
+            if (-not $lossless.Checked -and -not $qualityEnabled.Checked -and -not $fileSizeEnabled.Checked) {
+                throw 'Enable Quality, File size, or Lossless.'
+            }
+            $newWebp = @{
+                QualityEnabled = $qualityEnabled.Checked
+                Quality = [int]$quality.Value
+                Lossless = $lossless.Checked
+                FileSizeEnabled = $(if ($lossless.Checked) { $false } else { $fileSizeEnabled.Checked })
+                FileSizeKb = [int64]$fileSizeKb.Value
+                Method = [int]$method.Value
+                FilterStrength = [int]$filterStrength.Value
+                FilterSharpness = [int]$filterSharpness.Value
+                SharpYuv = $sharpYuv.Checked
+            }
+            $newSettings = @{
+                MagickPath = $Settings.MagickPath
+                AvifEncPath = $Settings.AvifEncPath
+                Avif = $Settings.Avif
+                Png = $Settings.Png
+                Webp = $newWebp
+            }
+            Save-AppSettings $newSettings $SettingsPath
+            $Settings.Webp = $newWebp
+            $webpForm.DialogResult = 'OK'
+            $webpForm.Close()
+        }
+        catch {
+            [System.Windows.Forms.MessageBox]::Show(
+                $webpForm, $_.Exception.Message, 'Could not save WebP settings', 'OK', 'Error') | Out-Null
+        }
+    }.GetNewClosure())
+
+    [void]$webpForm.ShowDialog($Owner)
+    $webpForm.Dispose()
 }
 
 $form = [System.Windows.Forms.Form]::new()
@@ -615,7 +800,7 @@ $formatPanel.AutoSize = $true
 $formatPanel.WrapContents = $false
 $formatBox = [System.Windows.Forms.ComboBox]::new()
 $formatBox.DropDownStyle = 'DropDownList'
-[void]$formatBox.Items.AddRange([object[]]@('Same as original', 'AVIF - AVIF', 'PNG - Portable Network Graphics'))
+[void]$formatBox.Items.AddRange([object[]]@('Same as original', 'AVIF - AVIF', 'PNG - Portable Network Graphics', 'WEBP - WebP'))
 $formatBox.SelectedItem = 'AVIF - AVIF'
 $formatBox.Width = 260
 $formatSettingsButton = [System.Windows.Forms.Button]::new()
@@ -740,6 +925,7 @@ $formatSettingsButton.Add_Click({
     switch ([string]$formatBox.SelectedItem) {
         'AVIF - AVIF' { Show-AvifSettingsDialog $appSettings $appSettingsPath $form }
         'PNG - Portable Network Graphics' { Show-PngSettingsDialog $appSettings $appSettingsPath $form }
+        'WEBP - WebP' { Show-WebpSettingsDialog $appSettings $appSettingsPath $form }
         default {
             [System.Windows.Forms.MessageBox]::Show(
                 $form, 'Select a specific format to edit its saved settings.',
@@ -833,6 +1019,7 @@ $convertButton.Add_Click({
         OutputFormat = switch ([string]$formatBox.SelectedItem) {
             'Same as original' { 'Same' }
             'PNG - Portable Network Graphics' { 'Png' }
+            'WEBP - WebP' { 'Webp' }
             default { 'Avif' }
         }
         MagickPath = $appSettings.MagickPath
@@ -858,6 +1045,15 @@ $convertButton.Add_Click({
         PngInterlaced = [bool]$appSettings.Png.Interlaced
         PngCompressionLevel = [int]$appSettings.Png.CompressionLevel
         PngFilter = [string]$appSettings.Png.Filter
+        WebpQualityEnabled = [bool]$appSettings.Webp.QualityEnabled
+        WebpQuality = [int]$appSettings.Webp.Quality
+        WebpLossless = [bool]$appSettings.Webp.Lossless
+        WebpFileSizeEnabled = [bool]$appSettings.Webp.FileSizeEnabled
+        WebpFileSizeKb = [int64]$appSettings.Webp.FileSizeKb
+        WebpMethod = [int]$appSettings.Webp.Method
+        WebpFilterStrength = [int]$appSettings.Webp.FilterStrength
+        WebpFilterSharpness = [int]$appSettings.Webp.FilterSharpness
+        WebpSharpYuv = [bool]$appSettings.Webp.SharpYuv
         RemoveAlpha = $removeAlpha.Checked
         BackgroundColor = $backgroundBox.Text
         PreserveIcc = $metadataControls.Icc.Checked
@@ -875,13 +1071,13 @@ $convertButton.Add_Click({
         }
         $needsAvif = ([string]$formatBox.SelectedItem -eq 'AVIF - AVIF')
         if ([string]$formatBox.SelectedItem -eq 'Same as original') {
-            $unsupportedInputs = @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -inotmatch '^\.(avif|png)$' })
+            $unsupportedInputs = @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -inotmatch '^\.(avif|png|webp)$' })
             if ($unsupportedInputs.Count -gt 0) {
                 $unsupportedFormats = @($unsupportedInputs | ForEach-Object {
                     $extension = [System.IO.Path]::GetExtension($_)
                     if ($extension) { $extension.ToLowerInvariant() } else { '(no extension)' }
                 } | Sort-Object -Unique)
-                throw "Same as original is not available for: $($unsupportedFormats -join ', '). Supported original formats are AVIF and PNG."
+                throw "Same as original is not available for: $($unsupportedFormats -join ', '). Supported original formats are AVIF, PNG, and WebP."
             }
             $needsAvif = @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -ieq '.avif' }).Count -gt 0
         }
@@ -891,6 +1087,11 @@ $convertButton.Add_Click({
         if (-not $templateBox.Text.Trim()) { throw 'Enter a filename template.' }
         if ($needsAvif -and -not [bool]$appSettings.Avif.QualityEnabled -and -not [bool]$appSettings.Avif.MaximumBytesEnabled) {
             throw 'Click Settings next to Format and enable Quality for color, Maximum bytes, or both.'
+        }
+        $needsWebp = ([string]$formatBox.SelectedItem -eq 'WEBP - WebP') -or
+            ([string]$formatBox.SelectedItem -eq 'Same as original' -and @($inputBox.Tag | Where-Object { [System.IO.Path]::GetExtension($_) -ieq '.webp' }).Count -gt 0)
+        if ($needsWebp -and -not [bool]$appSettings.Webp.Lossless -and -not [bool]$appSettings.Webp.QualityEnabled -and -not [bool]$appSettings.Webp.FileSizeEnabled) {
+            throw 'Click Settings next to Format and enable WebP Quality, File size, or Lossless.'
         }
         $workerState.Directory = Join-Path ([System.IO.Path]::GetTempPath()) ("EasyImageConverter-GUI-" + [guid]::NewGuid().ToString('N'))
         [System.IO.Directory]::CreateDirectory($workerState.Directory) | Out-Null
