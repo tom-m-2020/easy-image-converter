@@ -767,11 +767,11 @@ dependencies = [
 
 [[package]]
 name = "converter-core"
-version = "0.1.0"
+version = "0.1.1-dev"
 
 [[package]]
 name = "converter-slint"
-version = "0.1.0"
+version = "0.1.1-dev"
 dependencies = [
  "converter-core",
  "imagesize",
