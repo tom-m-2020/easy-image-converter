@@ -1,4 +1,31 @@
-import { Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+
+export component SettingsWindow inherits Window {
+    title: "Settings";
+    width: 620px;
+    height: 170px;
+
+    in-out property <string> magick-path: "magick.exe";
+    callback browse-magick();
+    callback save-settings();
+    callback cancel-settings();
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+
+        Text { text: "ImageMagick executable"; }
+        HorizontalLayout {
+            LineEdit { text <=> root.magick-path; }
+            Button { text: "Browse..."; clicked => { root.browse-magick(); } }
+        }
+        HorizontalLayout {
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: "Save"; clicked => { root.save-settings(); } }
+            Button { text: "Cancel"; clicked => { root.cancel-settings(); } }
+        }
+    }
+}
 
 export component MainWindow inherits Window {
     title: "Easy Image Converter - Rust prototype";
@@ -7,6 +34,12 @@ export component MainWindow inherits Window {
 
     in-out property <string> input-summary: "No images selected";
     in-out property <string> source-size: "-";
+    in-out property <string> output-folder: "";
+    in-out property <string> output-summary: "No output folder selected";
+    in-out property <string> output-format: "PNG - Portable Network Graphics";
+    in-out property <string> filename-template: "{Filename}";
+    in-out property <string> collision-policy: "Add number";
+    in-out property <string> magick-path: "magick.exe";
     in-out property <string> target-mode: "Megapixels";
     in-out property <string> megapixels: "1.00";
     in-out property <string> target-width: "1024";
@@ -20,7 +53,9 @@ export component MainWindow inherits Window {
     in-out property <string> result-text: "Select images, then calculate.";
 
     callback select-images();
-    callback calculate();
+    callback select-output-folder();
+    callback open-settings();
+    callback preview-conversion();
     callback width-edited(string);
     callback height-edited(string);
 
@@ -38,6 +73,36 @@ export component MainWindow inherits Window {
                         Button { text: "Select images..."; clicked => { root.select-images(); } }
                     }
                     Text { text: "First image size: " + root.source-size; }
+                }
+            }
+
+            GroupBox {
+                title: "Output";
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        Text { text: root.output-summary; vertical-alignment: center; }
+                        Button { text: "Select output folder..."; clicked => { root.select-output-folder(); } }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Format"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["PNG - Portable Network Graphics"];
+                            current-value <=> root.output-format;
+                        }
+                        Button { text: "Settings..."; clicked => { root.open-settings(); } }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Filename template"; width: 120px; vertical-alignment: center; }
+                        LineEdit { text <=> root.filename-template; }
+                    }
+                    HorizontalLayout {
+                        Text { text: "If file exists"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["Add number", "Overwrite", "Skip"];
+                            current-value <=> root.collision-policy;
+                        }
+                    }
                 }
             }
 
@@ -108,11 +173,16 @@ export component MainWindow inherits Window {
                 }
             }
 
-            Button { text: "Calculate resize plan"; clicked => { root.calculate(); } }
+            Button { text: "Preview conversion plan"; clicked => { root.preview-conversion(); } }
 
             GroupBox {
-                title: "Result";
-                Text { text: root.result-text; wrap: word-wrap; }
+                title: "Command preview";
+                TextEdit {
+                    text: root.result-text;
+                    read-only: true;
+                    wrap: word-wrap;
+                    min-height: 180px;
+                }
             }
         }
     }
