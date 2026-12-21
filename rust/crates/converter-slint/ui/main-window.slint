@@ -1,4 +1,4 @@
-import { Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView, SpinBox, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView, SpinBox, TextEdit } from "std-widgets.slint";
 
 export component SettingsWindow inherits Window {
     title: "Settings";
@@ -186,7 +186,7 @@ export component AboutWindow inherits Window {
     title: "About Easy Image Converter";
     icon: @image-url("../assets/app-icon.png");
     width: 420px;
-    height: 210px;
+    height: 330px;
     in property <string> version: "Unknown";
     callback close-about();
 
@@ -196,6 +196,7 @@ export component AboutWindow inherits Window {
         Text { text: "Easy Image Converter"; font-size: 20px; font-weight: 700; horizontal-alignment: center; }
         Text { text: "Rust + Slint prototype"; horizontal-alignment: center; }
         Text { text: "Version " + root.version; horizontal-alignment: center; }
+        AboutSlint { }
         Rectangle { vertical-stretch: 1; }
         Button { text: "OK"; clicked => { root.close-about(); } }
     }

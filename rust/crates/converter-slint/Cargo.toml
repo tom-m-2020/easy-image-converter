@@ -2,6 +2,7 @@
 name = "converter-slint"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 converter-core = { version = "0.1.0", path = "../converter-core" }

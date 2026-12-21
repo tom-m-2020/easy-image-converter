@@ -106,6 +106,7 @@ New-Item -ItemType Directory -Path $packageDirectory -Force | Out-Null
 $releaseExecutable = Join-Path $PSScriptRoot 'target\release\converter-slint.exe'
 Copy-Item -LiteralPath $releaseExecutable -Destination (Join-Path $packageDirectory 'EasyImageConverter.exe')
 Copy-Item -LiteralPath (Join-Path $repositoryRoot 'README.md') -Destination $packageDirectory
+Copy-Item -LiteralPath (Join-Path $repositoryRoot 'LICENSE') -Destination $packageDirectory
 Copy-Item -LiteralPath $versionFile -Destination $packageDirectory
 
 if ($BundleTools) {

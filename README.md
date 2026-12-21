@@ -71,6 +71,10 @@ WebP likewise preserves selected ICC, EXIF, and XMP payloads. Selected parameter
 
 No PowerShell modules or other packages are required.
 
+## License
+
+Easy Image Converter's original source code and assets are available under the permissive [MIT License](LICENSE). Third-party libraries and optionally bundled conversion tools remain under their respective licenses.
+
 ## Rust portable package
 
 The Rust application resolves external tools in this order:
