@@ -200,8 +200,10 @@ export component AboutWindow inherits Window {
 
 export component MainWindow inherits Window {
     title: "Easy Image Converter - Rust prototype";
-    width: 720px;
-    height: 620px;
+    preferred-width: 720px;
+    preferred-height: 620px;
+    min-width: 520px;
+    min-height: 420px;
 
     in-out property <string> input-summary: "No images selected";
     in-out property <string> source-size: "-";
