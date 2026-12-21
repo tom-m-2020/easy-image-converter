@@ -16,6 +16,8 @@ use converter_core::{
 };
 use slint::ComponentHandle;
 
+use settings::AppSettings;
+
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -24,6 +26,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let selected_files = Rc::new(RefCell::new(Vec::<PathBuf>::new()));
     let cancellation = Arc::new(AtomicBool::new(false));
 
+    match settings::settings_path().and_then(|path| settings::load(&path)) {
+        Ok(settings) => apply_settings(&window, &settings),
+        Err(error) => {
+            apply_settings(&window, &AppSettings::default());
+            window.set_status_text(format!("Settings were not loaded: {error}").into());
+        }
+    }
+
     connect_file_picker(&window, Rc::clone(&selected_files));
     connect_output_folder_picker(&window);
     connect_settings(&window, &settings_window);
@@ -31,7 +41,75 @@ fn main() -> Result<(), slint::PlatformError> {
     connect_preview(&window, Rc::clone(&selected_files));
     connect_conversion(&window, selected_files, cancellation);
 
-    window.run()
+    let result = window.run();
+    if let Err(error) = save_window_settings(&window) {
+        eprintln!("Could not save settings: {error}");
+    }
+    result
+}
+
+fn apply_settings(window: &MainWindow, settings: &AppSettings) {
+    window.set_magick_path(settings.magick_path.clone().into());
+    window.set_output_folder(settings.output_folder.clone().into());
+    window.set_output_summary(if settings.output_folder.is_empty() {
+        "No output folder selected".into()
+    } else {
+        settings.output_folder.clone().into()
+    });
+    window.set_output_format(settings.output_format.clone().into());
+    window.set_filename_template(settings.filename_template.clone().into());
+    window.set_collision_policy(settings.collision_policy.clone().into());
+    window.set_target_mode(settings.target_mode.clone().into());
+    window.set_megapixels(settings.megapixels.clone().into());
+    window.set_target_width(settings.target_width.clone().into());
+    window.set_target_height(settings.target_height.clone().into());
+    window.set_target_side(settings.target_side.clone().into());
+    window.set_keep_ratio(settings.keep_ratio);
+    window.set_aspect_handling(settings.aspect_handling.clone().into());
+    window.set_resize_condition(settings.resize_condition.clone().into());
+    window.set_divisible_enabled(settings.divisible_enabled);
+    window.set_divisible_by(settings.divisible_by.clone().into());
+    window.set_resize_filter(settings.resize_filter.clone().into());
+    window.set_remove_alpha(settings.remove_alpha);
+    window.set_background_color(settings.background_color.clone().into());
+    window.set_png_interlaced(settings.png_interlaced);
+    window.set_png_compression_level(i32::from(settings.png_compression_level));
+    window.set_png_filter(settings.png_filter.clone().into());
+}
+
+fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
+    let png_compression_level = u8::try_from(window.get_png_compression_level())
+        .map_err(|_| "PNG compression level must be between 0 and 9.")?;
+    Ok(AppSettings {
+        version: 1,
+        magick_path: window.get_magick_path().to_string(),
+        output_folder: window.get_output_folder().to_string(),
+        output_format: window.get_output_format().to_string(),
+        filename_template: window.get_filename_template().to_string(),
+        collision_policy: window.get_collision_policy().to_string(),
+        target_mode: window.get_target_mode().to_string(),
+        megapixels: window.get_megapixels().to_string(),
+        target_width: window.get_target_width().to_string(),
+        target_height: window.get_target_height().to_string(),
+        target_side: window.get_target_side().to_string(),
+        keep_ratio: window.get_keep_ratio(),
+        aspect_handling: window.get_aspect_handling().to_string(),
+        resize_condition: window.get_resize_condition().to_string(),
+        divisible_enabled: window.get_divisible_enabled(),
+        divisible_by: window.get_divisible_by().to_string(),
+        resize_filter: window.get_resize_filter().to_string(),
+        remove_alpha: window.get_remove_alpha(),
+        background_color: window.get_background_color().to_string(),
+        png_interlaced: window.get_png_interlaced(),
+        png_compression_level,
+        png_filter: window.get_png_filter().to_string(),
+    })
+}
+
+fn save_window_settings(window: &MainWindow) -> Result<(), String> {
+    let path = settings::settings_path().map_err(|error| error.to_string())?;
+    let settings = settings_from_window(window)?;
+    settings::save(&path, &settings).map_err(|error| error.to_string())
 }
 
 fn connect_output_folder_picker(window: &MainWindow) {
@@ -46,6 +124,9 @@ fn connect_output_folder_picker(window: &MainWindow) {
         let folder = folder.to_string_lossy().into_owned();
         window.set_output_folder(folder.clone().into());
         window.set_output_summary(folder.into());
+        if let Err(error) = save_window_settings(&window) {
+            window.set_status_text(format!("Could not save settings: {error}").into());
+        }
     });
 }
 
@@ -84,6 +165,9 @@ fn connect_settings(window: &MainWindow, settings_window: &SettingsWindow) {
             return;
         };
         window.set_magick_path(settings.get_magick_path());
+        if let Err(error) = save_window_settings(&window) {
+            window.set_status_text(format!("Could not save settings: {error}").into());
+        }
         let _ = settings.hide();
     });
 
@@ -199,6 +283,9 @@ fn connect_preview(window: &MainWindow, selected_files: Rc<RefCell<Vec<PathBuf>>
 
         let result = build_batch_from_window(&window, &selected_files.borrow())
             .map(|batch| format_batch_preview(&batch));
+        if let Err(error) = save_window_settings(&window) {
+            window.set_status_text(format!("Could not save settings: {error}").into());
+        }
         window.set_result_text(match result {
             Ok(message) => message.into(),
             Err(message) => format!("Error: {message}").into(),
@@ -234,6 +321,21 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
     let condition = condition_from_text(&window.get_resize_condition())?;
     let collision_policy = collision_from_text(&window.get_collision_policy())?;
     let filename_template = window.get_filename_template();
+    let resize_filter = window.get_resize_filter();
+    if resize_filter.trim().is_empty() {
+        return Err("Select a scaling method.".into());
+    }
+    let background_color = window.get_background_color();
+    if background_color.trim().is_empty()
+        && (window.get_remove_alpha() || aspect == AspectHandling::Pad)
+    {
+        return Err("Enter a background color for padding or alpha removal.".into());
+    }
+    let png_compression_level = u8::try_from(window.get_png_compression_level())
+        .ok()
+        .filter(|level| *level <= 9)
+        .ok_or("PNG compression level must be between 0 and 9.")?;
+    let png_filter = png_filter_from_text(&window.get_png_filter())?;
     let settings = PngPlanSettings {
         magick_path: &magick_path,
         output_directory: &output_directory,
@@ -243,13 +345,13 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
         divisible_by,
         aspect_handling: aspect,
         resize_condition: condition,
-        resize_filter: "Lanczos",
-        background_color: "white",
-        remove_alpha: false,
+        resize_filter: resize_filter.as_str(),
+        background_color: background_color.as_str(),
+        remove_alpha: window.get_remove_alpha(),
         png: PngSettings {
-            interlaced: false,
-            compression_level: 9,
-            filter: PngFilter::Adaptive,
+            interlaced: window.get_png_interlaced(),
+            compression_level: png_compression_level,
+            filter: png_filter,
         },
     };
     let mut reserved_paths = HashSet::new();
@@ -320,6 +422,9 @@ fn connect_conversion(
                 return;
             }
         };
+        if let Err(error) = save_window_settings(&window) {
+            window.set_status_text(format!("Could not save settings: {error}").into());
+        }
         if batch.plans.is_empty() {
             window.set_result_text(format_batch_preview(&batch).into());
             window.set_status_text("Nothing to convert.".into());
@@ -562,6 +667,18 @@ fn collision_from_text(value: &str) -> Result<CollisionPolicy, String> {
     }
 }
 
+fn png_filter_from_text(value: &str) -> Result<PngFilter, String> {
+    match value {
+        "Adaptive" => Ok(PngFilter::Adaptive),
+        "None" => Ok(PngFilter::None),
+        "Sub" => Ok(PngFilter::Sub),
+        "Up" => Ok(PngFilter::Up),
+        "Average" => Ok(PngFilter::Average),
+        "Paeth" => Ok(PngFilter::Paeth),
+        _ => Err(format!("Unknown PNG filter: {value}")),
+    }
+}
+
 fn target_size_from_window(window: &MainWindow) -> Result<TargetSize, String> {
     match window.get_target_mode().as_str() {
         "Megapixels" => Ok(TargetSize::Megapixels(parse_f64(
@@ -623,3 +740,4 @@ fn parse_f64(value: &str, name: &str) -> Result<f64, String> {
         .parse()
         .map_err(|_| format!("{name} must be a positive number."))
 }
+mod settings;

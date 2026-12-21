@@ -1,4 +1,4 @@
-import { Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView, SpinBox, TextEdit } from "std-widgets.slint";
 
 export component SettingsWindow inherits Window {
     title: "Settings";
@@ -50,6 +50,12 @@ export component MainWindow inherits Window {
     in-out property <string> resize-condition: "Always";
     in-out property <bool> divisible-enabled: false;
     in-out property <string> divisible-by: "8";
+    in-out property <string> resize-filter: "Lanczos";
+    in-out property <bool> remove-alpha: false;
+    in-out property <string> background-color: "white";
+    in-out property <bool> png-interlaced: false;
+    in-out property <int> png-compression-level: 9;
+    in-out property <string> png-filter: "Adaptive";
     in-out property <string> result-text: "Select images, then calculate.";
     in-out property <string> status-text: "Ready.";
     in-out property <bool> converting: false;
@@ -176,6 +182,50 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         CheckBox { text: "Divisible by"; width: 120px; checked <=> root.divisible-enabled; }
                         LineEdit { text <=> root.divisible-by; enabled: root.divisible-enabled; }
+                    }
+
+                    HorizontalLayout {
+                        Text { text: "Scaling method"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["Lanczos", "Mitchell", "Cubic", "Catrom", "Triangle", "Point"];
+                            current-value <=> root.resize-filter;
+                        }
+                    }
+                }
+            }
+
+            GroupBox {
+                title: "Image options";
+                enabled: !root.converting;
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        CheckBox { text: "Remove alpha"; width: 120px; checked <=> root.remove-alpha; }
+                        LineEdit { text <=> root.background-color; enabled: root.remove-alpha || root.aspect-handling == "Pad"; }
+                    }
+                }
+            }
+
+            GroupBox {
+                title: "PNG settings";
+                enabled: !root.converting;
+                VerticalLayout {
+                    spacing: 8px;
+                    CheckBox { text: "Interlaced"; checked <=> root.png-interlaced; }
+                    HorizontalLayout {
+                        Text { text: "Compression level"; width: 120px; vertical-alignment: center; }
+                        SpinBox {
+                            minimum: 0;
+                            maximum: 9;
+                            value <=> root.png-compression-level;
+                        }
+                    }
+                    HorizontalLayout {
+                        Text { text: "PNG filter"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["Adaptive", "None", "Sub", "Up", "Average", "Paeth"];
+                            current-value <=> root.png-filter;
+                        }
                     }
                 }
             }

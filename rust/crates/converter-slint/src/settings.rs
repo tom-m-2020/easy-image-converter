@@ -1,0 +1,169 @@
+use std::env;
+use std::error::Error;
+use std::fmt::{self, Display, Formatter};
+use std::fs::{self, File};
+use std::io::{self, BufReader, BufWriter};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+const SETTINGS_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct AppSettings {
+    pub version: u32,
+    pub magick_path: String,
+    pub output_folder: String,
+    pub output_format: String,
+    pub filename_template: String,
+    pub collision_policy: String,
+    pub target_mode: String,
+    pub megapixels: String,
+    pub target_width: String,
+    pub target_height: String,
+    pub target_side: String,
+    pub keep_ratio: bool,
+    pub aspect_handling: String,
+    pub resize_condition: String,
+    pub divisible_enabled: bool,
+    pub divisible_by: String,
+    pub resize_filter: String,
+    pub remove_alpha: bool,
+    pub background_color: String,
+    pub png_interlaced: bool,
+    pub png_compression_level: u8,
+    pub png_filter: String,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            version: SETTINGS_VERSION,
+            magick_path: "magick.exe".into(),
+            output_folder: String::new(),
+            output_format: "PNG - Portable Network Graphics".into(),
+            filename_template: "{Filename}".into(),
+            collision_policy: "Add number".into(),
+            target_mode: "Megapixels".into(),
+            megapixels: "1.00".into(),
+            target_width: "1024".into(),
+            target_height: "1024".into(),
+            target_side: "1024".into(),
+            keep_ratio: true,
+            aspect_handling: "Stretch".into(),
+            resize_condition: "Always".into(),
+            divisible_enabled: false,
+            divisible_by: "8".into(),
+            resize_filter: "Lanczos".into(),
+            remove_alpha: false,
+            background_color: "white".into(),
+            png_interlaced: false,
+            png_compression_level: 9,
+            png_filter: "Adaptive".into(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum SettingsError {
+    MissingConfigurationDirectory,
+    Io(io::Error),
+    Json(serde_json::Error),
+    UnsupportedVersion(u32),
+}
+
+impl Display for SettingsError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingConfigurationDirectory => {
+                formatter.write_str("could not determine the user configuration directory")
+            }
+            Self::Io(error) => Display::fmt(error, formatter),
+            Self::Json(error) => Display::fmt(error, formatter),
+            Self::UnsupportedVersion(version) => {
+                write!(formatter, "unsupported settings version {version}")
+            }
+        }
+    }
+}
+
+impl Error for SettingsError {}
+
+impl From<io::Error> for SettingsError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<serde_json::Error> for SettingsError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Json(error)
+    }
+}
+
+pub fn settings_path() -> Result<PathBuf, SettingsError> {
+    if let Some(path) = env::var_os("APPDATA") {
+        return Ok(PathBuf::from(path)
+            .join("EasyImageConverter")
+            .join("settings.json"));
+    }
+    if let Some(path) = env::var_os("XDG_CONFIG_HOME") {
+        return Ok(PathBuf::from(path)
+            .join("easy-image-converter")
+            .join("settings.json"));
+    }
+    if let Some(path) = env::var_os("HOME") {
+        return Ok(PathBuf::from(path)
+            .join(".config")
+            .join("easy-image-converter")
+            .join("settings.json"));
+    }
+    Err(SettingsError::MissingConfigurationDirectory)
+}
+
+pub fn load(path: &Path) -> Result<AppSettings, SettingsError> {
+    if !path.exists() {
+        return Ok(AppSettings::default());
+    }
+    let settings: AppSettings = serde_json::from_reader(BufReader::new(File::open(path)?))?;
+    if settings.version != SETTINGS_VERSION {
+        return Err(SettingsError::UnsupportedVersion(settings.version));
+    }
+    Ok(settings)
+}
+
+pub fn save(path: &Path, settings: &AppSettings) -> Result<(), SettingsError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let writer = BufWriter::new(File::create(path)?);
+    serde_json::to_writer_pretty(writer, settings)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_through_json() {
+        let expected = AppSettings {
+            png_filter: "Paeth".into(),
+            remove_alpha: true,
+            ..AppSettings::default()
+        };
+
+        let json = serde_json::to_string(&expected).unwrap();
+        let actual: AppSettings = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn missing_fields_receive_defaults() {
+        let settings: AppSettings = serde_json::from_str(r#"{"version":1}"#).unwrap();
+        assert_eq!(settings.png_compression_level, 9);
+        assert_eq!(settings.resize_filter, "Lanczos");
+    }
+}

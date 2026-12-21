@@ -776,6 +776,8 @@ dependencies = [
  "converter-core",
  "imagesize",
  "rfd",
+ "serde",
+ "serde_json",
  "slint",
  "slint-build",
 ]
