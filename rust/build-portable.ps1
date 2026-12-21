@@ -58,6 +58,7 @@ function Get-SavedToolPath {
 function Resolve-ToolDirectory {
     param(
         [string]$ExplicitDirectory,
+        [AllowNull()]
         [string]$SavedPath,
         [Parameter(Mandatory)][string]$ExecutableName,
         [Parameter(Mandatory)][string]$DisplayName
@@ -72,11 +73,11 @@ function Resolve-ToolDirectory {
     }
 
     $resolvedCandidate = [System.IO.Path]::GetFullPath($candidate)
+    if ($resolvedCandidate -like '*\Microsoft\WindowsApps' -or $resolvedCandidate -like '*\Microsoft\WindowsApps\*') {
+        throw "$DisplayName is configured through WindowsApps. That alias is not a portable distribution. Pass the complete portable distribution directory explicitly."
+    }
     if (Test-Path -LiteralPath $resolvedCandidate -PathType Leaf) {
         $resolvedCandidate = Split-Path -LiteralPath $resolvedCandidate -Parent
-    }
-    if ($resolvedCandidate -like '*\Microsoft\WindowsApps') {
-        throw "$DisplayName is configured through WindowsApps. That alias is not a portable distribution. Pass the complete portable distribution directory explicitly."
     }
     if (-not (Test-Path -LiteralPath $resolvedCandidate -PathType Container)) {
         throw "$DisplayName distribution directory does not exist: $resolvedCandidate"
@@ -85,6 +86,23 @@ function Resolve-ToolDirectory {
         throw "$DisplayName distribution does not contain $ExecutableName at its top level: $resolvedCandidate"
     }
     return $resolvedCandidate
+}
+
+$magickSource = $null
+$avifEncSource = $null
+if ($BundleTools) {
+    $savedMagick = Get-SavedToolPath -PropertyNames @('magick_path', 'MagickPath')
+    $savedAvifEnc = Get-SavedToolPath -PropertyNames @('avifenc_path', 'AvifEncPath')
+    $magickSource = Resolve-ToolDirectory `
+        -ExplicitDirectory $MagickDirectory `
+        -SavedPath $savedMagick `
+        -ExecutableName 'magick.exe' `
+        -DisplayName 'ImageMagick'
+    $avifEncSource = Resolve-ToolDirectory `
+        -ExplicitDirectory $AvifEncDirectory `
+        -SavedPath $savedAvifEnc `
+        -ExecutableName 'avifenc.exe' `
+        -DisplayName 'libavif'
 }
 
 Push-Location $PSScriptRoot
@@ -110,11 +128,6 @@ Copy-Item -LiteralPath (Join-Path $repositoryRoot 'LICENSE') -Destination $packa
 Copy-Item -LiteralPath $versionFile -Destination $packageDirectory
 
 if ($BundleTools) {
-    $savedMagick = Get-SavedToolPath @('magick_path', 'MagickPath')
-    $savedAvifEnc = Get-SavedToolPath @('avifenc_path', 'AvifEncPath')
-    $magickSource = Resolve-ToolDirectory $MagickDirectory $savedMagick 'magick.exe' 'ImageMagick'
-    $avifEncSource = Resolve-ToolDirectory $AvifEncDirectory $savedAvifEnc 'avifenc.exe' 'libavif'
-
     $toolsDirectory = Join-Path $packageDirectory 'tools'
     New-Item -ItemType Directory -Path $toolsDirectory -Force | Out-Null
     Copy-Item -LiteralPath $magickSource -Destination (Join-Path $toolsDirectory 'imagemagick') -Recurse
