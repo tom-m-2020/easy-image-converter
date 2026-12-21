@@ -21,9 +21,9 @@ pub use metadata::{
     MetadataSelection, PngTextPreservation, inspect_png_text, preserve_selected_png_text,
 };
 pub use plan::{
-    AvifPlan, AvifPlanSettings, CollisionPolicy, ConversionPlan, JpegPlanSettings, PlanError,
-    PngPlanSettings, WebpPlanSettings, build_avif_plan, build_jpeg_plan, build_png_plan,
-    build_webp_plan, format_command,
+    AvifPlan, AvifPlanSettings, CollisionPolicy, ConversionPlan, JpegPlanSettings,
+    OversizedFallback, PlanError, PngPlanSettings, WebpPlanSettings, build_avif_plan,
+    build_jpeg_plan, build_png_plan, build_webp_plan, format_command,
 };
 pub use png::{PngCommandError, PngCommandOptions, PngFilter, PngSettings, build_png_command};
 pub use resize::{

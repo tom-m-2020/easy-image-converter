@@ -1359,15 +1359,25 @@ fn format_batch_preview(batch: &PlannedBatch) -> String {
     let mut preview = Vec::new();
     for (offset, job) in batch.jobs.iter().enumerate() {
         match job {
-            PlannedJob::Direct(plan) => preview.push(format!(
-                "[{}] {} -> {} ({} x {})\n{}",
-                offset + 1,
-                plan.plan.input_path.display(),
-                plan.plan.output_path.display(),
-                plan.plan.dimensions.width,
-                plan.plan.dimensions.height,
-                format_command(&plan.plan.command)
-            )),
+            PlannedJob::Direct(plan) => {
+                let mut commands = format_command(&plan.plan.command);
+                if let Some(fallback) = &plan.plan.oversized_fallback {
+                    commands.push_str(&format!(
+                        "\nIf the first output exceeds {} bytes, retry with native target-size:\n{}",
+                        fallback.target_bytes,
+                        format_command(&fallback.command)
+                    ));
+                }
+                preview.push(format!(
+                    "[{}] {} -> {} ({} x {})\n{}",
+                    offset + 1,
+                    plan.plan.input_path.display(),
+                    plan.plan.output_path.display(),
+                    plan.plan.dimensions.width,
+                    plan.plan.dimensions.height,
+                    commands
+                ));
+            }
             PlannedJob::Avif(avif) => {
                 let intermediate = Path::new(r"<temporary>\intermediate.png");
                 let candidate = Path::new(r"<temporary>\candidate.avif");
@@ -1543,6 +1553,41 @@ fn run_direct_conversion(
     )?;
     post_log(window, format_command(&direct.plan.command));
     run_tool_command(&direct.plan.command, cancellation, window)?;
+
+    if let Some(fallback) = &direct.plan.oversized_fallback {
+        let initial_bytes = fs::metadata(&direct.plan.output_path)
+            .map_err(|error| format!("Could not measure WebP output: {error}"))?
+            .len();
+        post_log(
+            window,
+            format!(
+                "WebP quality output produced {initial_bytes} bytes; target is {} bytes.",
+                fallback.target_bytes
+            ),
+        );
+        if initial_bytes > fallback.target_bytes {
+            post_log(
+                window,
+                "Quality output exceeds the target; retrying with native WebP target-size mode."
+                    .into(),
+            );
+            post_log(window, format_command(&fallback.command));
+            run_tool_command(&fallback.command, cancellation, window)?;
+            let final_bytes = fs::metadata(&direct.plan.output_path)
+                .map_err(|error| format!("Could not measure final WebP output: {error}"))?
+                .len();
+            post_log(
+                window,
+                format!("Native WebP target-size output produced {final_bytes} bytes."),
+            );
+        } else {
+            post_log(
+                window,
+                "Quality output is within the target; native target-size mode was not needed."
+                    .into(),
+            );
+        }
+    }
 
     if direct.output_kind == OutputKind::Png {
         let preserved = preserve_selected_png_text(

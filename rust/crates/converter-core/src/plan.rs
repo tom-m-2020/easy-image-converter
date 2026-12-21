@@ -95,6 +95,13 @@ pub struct ConversionPlan {
     pub dimensions: Dimensions,
     pub resize_required: bool,
     pub command: ToolCommand,
+    pub oversized_fallback: Option<OversizedFallback>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OversizedFallback {
+    pub target_bytes: u64,
+    pub command: ToolCommand,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,11 +165,13 @@ pub fn build_webp_plan(
     };
     reserved_paths.insert(output_path.clone());
 
+    let mut initial_settings = settings.webp.clone();
+    let target_bytes = initial_settings.target_size_bytes.take();
     let command = build_webp_command(
         settings.magick_path,
         input_path,
         &output_path,
-        &settings.webp,
+        &initial_settings,
         WebpCommandOptions {
             dimensions,
             resize_required,
@@ -174,6 +183,30 @@ pub fn build_webp_plan(
         },
     )
     .map_err(|error| PlanError::Webp(error.to_string()))?;
+    let oversized_fallback = target_bytes
+        .map(|target_bytes| {
+            build_webp_command(
+                settings.magick_path,
+                input_path,
+                &output_path,
+                &settings.webp,
+                WebpCommandOptions {
+                    dimensions,
+                    resize_required,
+                    aspect_handling: settings.aspect_handling,
+                    resize_filter: settings.resize_filter,
+                    background_color: settings.background_color,
+                    remove_alpha: settings.remove_alpha,
+                    metadata: settings.metadata,
+                },
+            )
+            .map(|command| OversizedFallback {
+                target_bytes,
+                command,
+            })
+        })
+        .transpose()
+        .map_err(|error| PlanError::Webp(error.to_string()))?;
 
     Ok(Some(ConversionPlan {
         input_path: input_path.to_path_buf(),
@@ -181,6 +214,7 @@ pub fn build_webp_plan(
         dimensions,
         resize_required,
         command,
+        oversized_fallback,
     }))
 }
 
@@ -241,6 +275,7 @@ pub fn build_jpeg_plan(
         dimensions,
         resize_required,
         command,
+        oversized_fallback: None,
     }))
 }
 
@@ -344,6 +379,7 @@ pub fn build_png_plan(
         dimensions,
         resize_required,
         command,
+        oversized_fallback: None,
     }))
 }
 
