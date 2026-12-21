@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::fmt::{self, Display, Formatter};
 use std::path::Path;
 
-use crate::ToolCommand;
+use crate::{AspectHandling, Dimensions, ToolCommand, build_resize_arguments};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JpegQualityMode {
@@ -77,6 +77,7 @@ impl Default for JpegSettings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JpegCommandError {
     QualityOutOfRange(u16),
+    InvalidDimensions,
 }
 
 impl Display for JpegCommandError {
@@ -88,23 +89,59 @@ impl Display for JpegCommandError {
                     "JPEG quality must be between 1 and 100; got {quality}"
                 )
             }
+            Self::InvalidDimensions => formatter.write_str("JPEG dimensions must be positive"),
         }
     }
 }
 
 impl Error for JpegCommandError {}
 
+#[derive(Debug, Clone, Copy)]
+pub struct JpegCommandOptions<'a> {
+    pub dimensions: Dimensions,
+    pub resize_required: bool,
+    pub aspect_handling: AspectHandling,
+    pub resize_filter: &'a str,
+    pub background_color: &'a str,
+    pub remove_alpha: bool,
+}
+
 pub fn build_jpeg_command(
     magick_path: &Path,
     input_path: &Path,
     output_path: &Path,
     settings: &JpegSettings,
+    options: JpegCommandOptions<'_>,
 ) -> Result<ToolCommand, JpegCommandError> {
     if !(1..=100).contains(&settings.quality) {
         return Err(JpegCommandError::QualityOutOfRange(settings.quality));
     }
+    if options.dimensions.width == 0 || options.dimensions.height == 0 {
+        return Err(JpegCommandError::InvalidDimensions);
+    }
 
     let mut arguments = vec![input_path.as_os_str().to_owned()];
+    arguments.extend(os_strings(["-filter", options.resize_filter]));
+    if options.resize_required {
+        arguments.extend(
+            build_resize_arguments(
+                options.aspect_handling,
+                options.dimensions,
+                options.background_color,
+            )
+            .map_err(|_| JpegCommandError::InvalidDimensions)?,
+        );
+    }
+    if options.remove_alpha {
+        arguments.extend(os_strings([
+            "-background",
+            options.background_color,
+            "-alpha",
+            "remove",
+            "-alpha",
+            "off",
+        ]));
+    }
     arguments.extend(os_strings([
         "-interlace",
         if settings.progressive {

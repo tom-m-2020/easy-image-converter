@@ -10,9 +10,10 @@ use std::thread;
 use std::time::Duration;
 
 use converter_core::{
-    AspectHandling, CollisionPolicy, ConversionPlan, Dimensions, PngFilter, PngPlanSettings,
-    PngSettings, ResizeCondition, TargetSize, ToolCommand, build_png_plan, calculate_resize_plan,
-    format_command,
+    AspectHandling, CollisionPolicy, ConversionPlan, Dimensions, JpegDctMethod, JpegPlanSettings,
+    JpegQualityMode, JpegSettings, JpegSubsampling, PngFilter, PngPlanSettings, PngSettings,
+    ResizeCondition, TargetSize, ToolCommand, build_jpeg_plan, build_png_plan,
+    calculate_resize_plan, format_command,
 };
 use slint::ComponentHandle;
 
@@ -75,11 +76,19 @@ fn apply_settings(window: &MainWindow, settings: &AppSettings) {
     window.set_png_interlaced(settings.png_interlaced);
     window.set_png_compression_level(i32::from(settings.png_compression_level));
     window.set_png_filter(settings.png_filter.clone().into());
+    window.set_jpeg_use_estimated_quality(settings.jpeg_use_estimated_quality);
+    window.set_jpeg_quality(i32::from(settings.jpeg_quality));
+    window.set_jpeg_progressive(settings.jpeg_progressive);
+    window.set_jpeg_optimize_huffman(settings.jpeg_optimize_huffman);
+    window.set_jpeg_dct_method(settings.jpeg_dct_method.clone().into());
+    window.set_jpeg_subsampling(settings.jpeg_subsampling.clone().into());
 }
 
 fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
     let png_compression_level = u8::try_from(window.get_png_compression_level())
         .map_err(|_| "PNG compression level must be between 0 and 9.")?;
+    let jpeg_quality = u8::try_from(window.get_jpeg_quality())
+        .map_err(|_| "JPEG quality must be between 1 and 100.")?;
     Ok(AppSettings {
         version: 1,
         magick_path: window.get_magick_path().to_string(),
@@ -103,6 +112,12 @@ fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
         png_interlaced: window.get_png_interlaced(),
         png_compression_level,
         png_filter: window.get_png_filter().to_string(),
+        jpeg_use_estimated_quality: window.get_jpeg_use_estimated_quality(),
+        jpeg_quality,
+        jpeg_progressive: window.get_jpeg_progressive(),
+        jpeg_optimize_huffman: window.get_jpeg_optimize_huffman(),
+        jpeg_dct_method: window.get_jpeg_dct_method().to_string(),
+        jpeg_subsampling: window.get_jpeg_subsampling().to_string(),
     })
 }
 
@@ -302,9 +317,6 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
     if files.is_empty() {
         return Err("Select at least one input image.".into());
     }
-    if window.get_output_format().as_str() != "PNG - Portable Network Graphics" {
-        return Err("Only PNG output is supported by this prototype.".into());
-    }
     let output_directory = PathBuf::from(window.get_output_folder().as_str());
     if !output_directory.is_dir() {
         return Err("Select an existing output folder.".into());
@@ -331,50 +343,113 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
     {
         return Err("Enter a background color for padding or alpha removal.".into());
     }
-    let png_compression_level = u8::try_from(window.get_png_compression_level())
-        .ok()
-        .filter(|level| *level <= 9)
-        .ok_or("PNG compression level must be between 0 and 9.")?;
-    let png_filter = png_filter_from_text(&window.get_png_filter())?;
-    let settings = PngPlanSettings {
-        magick_path: &magick_path,
-        output_directory: &output_directory,
-        filename_template: filename_template.as_str(),
-        collision_policy,
-        target_size: target,
-        divisible_by,
-        aspect_handling: aspect,
-        resize_condition: condition,
-        resize_filter: resize_filter.as_str(),
-        background_color: background_color.as_str(),
-        remove_alpha: window.get_remove_alpha(),
-        png: PngSettings {
-            interlaced: window.get_png_interlaced(),
-            compression_level: png_compression_level,
-            filter: png_filter,
-        },
-    };
     let mut reserved_paths = HashSet::new();
     let mut plans = Vec::new();
     let mut skipped = Vec::new();
 
-    for (offset, input_path) in files.iter().enumerate() {
-        let source = image_dimensions(input_path)?;
-        match build_png_plan(
-            input_path,
-            source,
-            offset + 1,
-            &settings,
-            &mut reserved_paths,
-        )
-        .map_err(|error| format!("{}: {error}", input_path.display()))?
-        {
-            Some(plan) => plans.push(plan),
-            None => skipped.push(input_path.clone()),
+    match window.get_output_format().as_str() {
+        "PNG - Portable Network Graphics" => {
+            let compression_level = u8::try_from(window.get_png_compression_level())
+                .ok()
+                .filter(|level| *level <= 9)
+                .ok_or("PNG compression level must be between 0 and 9.")?;
+            let settings = PngPlanSettings {
+                magick_path: &magick_path,
+                output_directory: &output_directory,
+                filename_template: filename_template.as_str(),
+                collision_policy,
+                target_size: target,
+                divisible_by,
+                aspect_handling: aspect,
+                resize_condition: condition,
+                resize_filter: resize_filter.as_str(),
+                background_color: background_color.as_str(),
+                remove_alpha: window.get_remove_alpha(),
+                png: PngSettings {
+                    interlaced: window.get_png_interlaced(),
+                    compression_level,
+                    filter: png_filter_from_text(&window.get_png_filter())?,
+                },
+            };
+            for (offset, input_path) in files.iter().enumerate() {
+                let source = image_dimensions(input_path)?;
+                collect_plan(
+                    input_path,
+                    build_png_plan(
+                        input_path,
+                        source,
+                        offset + 1,
+                        &settings,
+                        &mut reserved_paths,
+                    ),
+                    &mut plans,
+                    &mut skipped,
+                )?;
+            }
         }
+        "JPEG - JPEG / JFIF" => {
+            let quality = u16::try_from(window.get_jpeg_quality())
+                .ok()
+                .filter(|quality| (1..=100).contains(quality))
+                .ok_or("JPEG quality must be between 1 and 100.")?;
+            let settings = JpegPlanSettings {
+                magick_path: &magick_path,
+                output_directory: &output_directory,
+                filename_template: filename_template.as_str(),
+                collision_policy,
+                target_size: target,
+                divisible_by,
+                aspect_handling: aspect,
+                resize_condition: condition,
+                resize_filter: resize_filter.as_str(),
+                background_color: background_color.as_str(),
+                remove_alpha: window.get_remove_alpha(),
+                jpeg: JpegSettings {
+                    quality_mode: if window.get_jpeg_use_estimated_quality() {
+                        JpegQualityMode::EstimatedWhenPossible
+                    } else {
+                        JpegQualityMode::Explicit
+                    },
+                    quality,
+                    progressive: window.get_jpeg_progressive(),
+                    optimize_huffman: window.get_jpeg_optimize_huffman(),
+                    dct_method: jpeg_dct_from_text(&window.get_jpeg_dct_method())?,
+                    subsampling: jpeg_subsampling_from_text(&window.get_jpeg_subsampling())?,
+                },
+            };
+            for (offset, input_path) in files.iter().enumerate() {
+                let source = image_dimensions(input_path)?;
+                collect_plan(
+                    input_path,
+                    build_jpeg_plan(
+                        input_path,
+                        source,
+                        offset + 1,
+                        &settings,
+                        &mut reserved_paths,
+                    ),
+                    &mut plans,
+                    &mut skipped,
+                )?;
+            }
+        }
+        value => return Err(format!("Unsupported output format: {value}")),
     }
 
     Ok(PlannedBatch { plans, skipped })
+}
+
+fn collect_plan(
+    input_path: &Path,
+    result: Result<Option<ConversionPlan>, converter_core::PlanError>,
+    plans: &mut Vec<ConversionPlan>,
+    skipped: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    match result.map_err(|error| format!("{}: {error}", input_path.display()))? {
+        Some(plan) => plans.push(plan),
+        None => skipped.push(input_path.to_path_buf()),
+    }
+    Ok(())
 }
 
 fn format_batch_preview(batch: &PlannedBatch) -> String {
@@ -506,9 +581,15 @@ fn execute_batch(
         match run_tool_command(&plan.command, &cancellation, &window) {
             Ok(()) => {
                 converted += 1;
+                let format = plan
+                    .output_path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .unwrap_or("image")
+                    .to_uppercase();
                 post_log(
                     &window,
-                    format!("Wrote PNG: {}", plan.output_path.display()),
+                    format!("Wrote {format}: {}", plan.output_path.display()),
                 );
             }
             Err(error) if cancellation.load(Ordering::Relaxed) => {
@@ -676,6 +757,27 @@ fn png_filter_from_text(value: &str) -> Result<PngFilter, String> {
         "Average" => Ok(PngFilter::Average),
         "Paeth" => Ok(PngFilter::Paeth),
         _ => Err(format!("Unknown PNG filter: {value}")),
+    }
+}
+
+fn jpeg_dct_from_text(value: &str) -> Result<JpegDctMethod, String> {
+    match value {
+        "Default" => Ok(JpegDctMethod::Default),
+        "Fastest" => Ok(JpegDctMethod::Fastest),
+        "Float" => Ok(JpegDctMethod::Float),
+        "IFast" => Ok(JpegDctMethod::IFast),
+        "ISlow" => Ok(JpegDctMethod::ISlow),
+        _ => Err(format!("Unknown JPEG DCT method: {value}")),
+    }
+}
+
+fn jpeg_subsampling_from_text(value: &str) -> Result<JpegSubsampling, String> {
+    match value {
+        "Automatic" => Ok(JpegSubsampling::Automatic),
+        "4:4:4" => Ok(JpegSubsampling::Yuv444),
+        "4:2:2" => Ok(JpegSubsampling::Yuv422),
+        "4:2:0" => Ok(JpegSubsampling::Yuv420),
+        _ => Err(format!("Unknown JPEG subsampling: {value}")),
     }
 }
 

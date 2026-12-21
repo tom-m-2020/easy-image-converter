@@ -2,9 +2,23 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use converter_core::{
-    JpegCommandError, JpegDctMethod, JpegQualityMode, JpegSettings, JpegSubsampling, ToolCommand,
-    build_jpeg_command,
+    AspectHandling, Dimensions, JpegCommandError, JpegCommandOptions, JpegDctMethod,
+    JpegQualityMode, JpegSettings, JpegSubsampling, ToolCommand, build_jpeg_command,
 };
+
+fn options() -> JpegCommandOptions<'static> {
+    JpegCommandOptions {
+        dimensions: Dimensions {
+            width: 1024,
+            height: 768,
+        },
+        resize_required: false,
+        aspect_handling: AspectHandling::Stretch,
+        resize_filter: "Lanczos",
+        background_color: "white",
+        remove_alpha: false,
+    }
+}
 
 fn command_for(settings: &JpegSettings) -> ToolCommand {
     build_jpeg_command(
@@ -12,6 +26,7 @@ fn command_for(settings: &JpegSettings) -> ToolCommand {
         Path::new(r"C:\Images with spaces\input image.png"),
         Path::new(r"C:\Output with spaces\output image.jpg"),
         settings,
+        options(),
     )
     .expect("valid JPEG settings should build a command")
 }
@@ -143,6 +158,7 @@ fn quality_outside_the_documented_range_is_rejected() {
             Path::new("input.png"),
             Path::new("output.jpg"),
             &settings,
+            options(),
         );
         assert_eq!(result, Err(JpegCommandError::QualityOutOfRange(quality)));
     }

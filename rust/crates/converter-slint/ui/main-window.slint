@@ -56,6 +56,12 @@ export component MainWindow inherits Window {
     in-out property <bool> png-interlaced: false;
     in-out property <int> png-compression-level: 9;
     in-out property <string> png-filter: "Adaptive";
+    in-out property <bool> jpeg-use-estimated-quality: false;
+    in-out property <int> jpeg-quality: 85;
+    in-out property <bool> jpeg-progressive: false;
+    in-out property <bool> jpeg-optimize-huffman: true;
+    in-out property <string> jpeg-dct-method: "Default";
+    in-out property <string> jpeg-subsampling: "Automatic";
     in-out property <string> result-text: "Select images, then calculate.";
     in-out property <string> status-text: "Ready.";
     in-out property <bool> converting: false;
@@ -99,7 +105,7 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         Text { text: "Format"; width: 120px; vertical-alignment: center; }
                         ComboBox {
-                            model: ["PNG - Portable Network Graphics"];
+                            model: ["PNG - Portable Network Graphics", "JPEG - JPEG / JFIF"];
                             current-value <=> root.output-format;
                         }
                         Button { text: "Settings..."; clicked => { root.open-settings(); } }
@@ -206,7 +212,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            GroupBox {
+            if root.output-format == "PNG - Portable Network Graphics": GroupBox {
                 title: "PNG settings";
                 enabled: !root.converting;
                 VerticalLayout {
@@ -225,6 +231,43 @@ export component MainWindow inherits Window {
                         ComboBox {
                             model: ["Adaptive", "None", "Sub", "Up", "Average", "Paeth"];
                             current-value <=> root.png-filter;
+                        }
+                    }
+                }
+            }
+
+            if root.output-format == "JPEG - JPEG / JFIF": GroupBox {
+                title: "JPEG settings";
+                enabled: !root.converting;
+                VerticalLayout {
+                    spacing: 8px;
+                    CheckBox {
+                        text: "Use estimated quality when possible";
+                        checked <=> root.jpeg-use-estimated-quality;
+                    }
+                    HorizontalLayout {
+                        Text { text: "Quality"; width: 120px; vertical-alignment: center; }
+                        SpinBox {
+                            minimum: 1;
+                            maximum: 100;
+                            value <=> root.jpeg-quality;
+                            enabled: !root.jpeg-use-estimated-quality;
+                        }
+                    }
+                    CheckBox { text: "Progressive"; checked <=> root.jpeg-progressive; }
+                    CheckBox { text: "Optimize Huffman tables"; checked <=> root.jpeg-optimize-huffman; }
+                    HorizontalLayout {
+                        Text { text: "DCT method"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["Default", "Fastest", "Float", "IFast", "ISlow"];
+                            current-value <=> root.jpeg-dct-method;
+                        }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Subsampling"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["Automatic", "4:4:4", "4:2:2", "4:2:0"];
+                            current-value <=> root.jpeg-subsampling;
                         }
                     }
                 }

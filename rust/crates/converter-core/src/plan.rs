@@ -5,8 +5,9 @@ use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
 
 use crate::{
-    AspectHandling, Dimensions, PngCommandOptions, PngSettings, ResizeCondition, ResizeError,
-    TargetSize, ToolCommand, build_png_command, calculate_resize_plan, should_resize,
+    AspectHandling, Dimensions, JpegCommandOptions, JpegSettings, PngCommandOptions, PngSettings,
+    ResizeCondition, ResizeError, TargetSize, ToolCommand, build_jpeg_command, build_png_command,
+    calculate_resize_plan, should_resize,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +33,22 @@ pub struct PngPlanSettings<'a> {
     pub png: PngSettings,
 }
 
+#[derive(Debug, Clone)]
+pub struct JpegPlanSettings<'a> {
+    pub magick_path: &'a Path,
+    pub output_directory: &'a Path,
+    pub filename_template: &'a str,
+    pub collision_policy: CollisionPolicy,
+    pub target_size: TargetSize,
+    pub divisible_by: Option<u32>,
+    pub aspect_handling: AspectHandling,
+    pub resize_condition: ResizeCondition,
+    pub resize_filter: &'a str,
+    pub background_color: &'a str,
+    pub remove_alpha: bool,
+    pub jpeg: JpegSettings,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConversionPlan {
     pub input_path: PathBuf,
@@ -48,6 +65,7 @@ pub enum PlanError {
     MissingParentFolder,
     Resize(ResizeError),
     Png(String),
+    Jpeg(String),
 }
 
 impl Display for PlanError {
@@ -60,8 +78,68 @@ impl Display for PlanError {
             Self::MissingParentFolder => formatter.write_str("the input path has no parent folder"),
             Self::Resize(error) => Display::fmt(error, formatter),
             Self::Png(error) => formatter.write_str(error),
+            Self::Jpeg(error) => formatter.write_str(error),
         }
     }
+}
+
+pub fn build_jpeg_plan(
+    input_path: &Path,
+    source: Dimensions,
+    index: usize,
+    settings: &JpegPlanSettings<'_>,
+    reserved_paths: &mut HashSet<PathBuf>,
+) -> Result<Option<ConversionPlan>, PlanError> {
+    let calculated = calculate_resize_plan(source, settings.target_size, settings.divisible_by)
+        .map_err(PlanError::Resize)?;
+    let resize_required = should_resize(
+        source,
+        calculated,
+        settings.aspect_handling,
+        settings.resize_condition,
+    )
+    .map_err(PlanError::Resize)?;
+    let dimensions = if resize_required { calculated } else { source };
+    let filename = output_filename(
+        settings.filename_template,
+        input_path,
+        index,
+        dimensions,
+        "jpg",
+    )?;
+    let Some(output_path) = resolve_output_path(
+        settings.output_directory,
+        &filename,
+        settings.collision_policy,
+        reserved_paths,
+    ) else {
+        return Ok(None);
+    };
+    reserved_paths.insert(output_path.clone());
+
+    let command = build_jpeg_command(
+        settings.magick_path,
+        input_path,
+        &output_path,
+        &settings.jpeg,
+        JpegCommandOptions {
+            dimensions,
+            resize_required,
+            aspect_handling: settings.aspect_handling,
+            resize_filter: settings.resize_filter,
+            background_color: settings.background_color,
+            remove_alpha: settings.remove_alpha,
+        },
+    )
+    .map_err(|error| PlanError::Jpeg(error.to_string()))?;
+
+    Ok(Some(ConversionPlan {
+        input_path: input_path.to_path_buf(),
+        output_path,
+        dimensions,
+        resize_required,
+        command,
+    }))
 }
 
 impl Error for PlanError {}

@@ -34,6 +34,12 @@ pub struct AppSettings {
     pub png_interlaced: bool,
     pub png_compression_level: u8,
     pub png_filter: String,
+    pub jpeg_use_estimated_quality: bool,
+    pub jpeg_quality: u8,
+    pub jpeg_progressive: bool,
+    pub jpeg_optimize_huffman: bool,
+    pub jpeg_dct_method: String,
+    pub jpeg_subsampling: String,
 }
 
 impl Default for AppSettings {
@@ -61,6 +67,12 @@ impl Default for AppSettings {
             png_interlaced: false,
             png_compression_level: 9,
             png_filter: "Adaptive".into(),
+            jpeg_use_estimated_quality: false,
+            jpeg_quality: 85,
+            jpeg_progressive: false,
+            jpeg_optimize_huffman: true,
+            jpeg_dct_method: "Default".into(),
+            jpeg_subsampling: "Automatic".into(),
         }
     }
 }
