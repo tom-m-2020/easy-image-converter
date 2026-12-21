@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use converter_core::{
     AspectHandling, Dimensions, JpegCommandError, JpegCommandOptions, JpegDctMethod,
-    JpegQualityMode, JpegSettings, JpegSubsampling, ToolCommand, build_jpeg_command,
+    JpegQualityMode, JpegSettings, JpegSubsampling, MetadataSelection, ToolCommand,
+    build_jpeg_command,
 };
 
 fn options() -> JpegCommandOptions<'static> {
@@ -17,6 +18,7 @@ fn options() -> JpegCommandOptions<'static> {
         resize_filter: "Lanczos",
         background_color: "white",
         remove_alpha: false,
+        metadata: MetadataSelection::default(),
     }
 }
 

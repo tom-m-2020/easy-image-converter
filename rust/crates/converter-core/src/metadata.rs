@@ -1,0 +1,150 @@
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MetadataSelection {
+    pub icc: bool,
+    pub exif: bool,
+    pub xmp: bool,
+    pub parameters: bool,
+    pub prompt: bool,
+    pub workflow: bool,
+}
+
+impl MetadataSelection {
+    pub fn text_keywords(self) -> [(&'static str, bool); 3] {
+        [
+            ("parameters", self.parameters),
+            ("prompt", self.prompt),
+            ("workflow", self.workflow),
+        ]
+    }
+
+    pub fn magick_removal_arguments(self) -> Vec<OsString> {
+        let mut arguments = Vec::new();
+        for (profile, enabled) in [("icc", self.icc), ("exif", self.exif), ("xmp", self.xmp)] {
+            if !enabled {
+                arguments.extend([OsString::from("+profile"), OsString::from(profile)]);
+            }
+        }
+        for (property, enabled) in self.text_keywords() {
+            if !enabled {
+                arguments.extend([OsString::from("+set"), OsString::from(property)]);
+            }
+        }
+        arguments
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PngTextPreservation {
+    pub keyword: String,
+    pub found: bool,
+}
+
+pub fn preserve_selected_png_text(
+    source_path: &Path,
+    output_path: &Path,
+    selection: MetadataSelection,
+) -> io::Result<Vec<PngTextPreservation>> {
+    let source = fs::read(source_path)?;
+    let output = fs::read(output_path)?;
+    let selected = selection
+        .text_keywords()
+        .into_iter()
+        .filter_map(|(keyword, enabled)| enabled.then_some(keyword))
+        .collect::<Vec<_>>();
+    let source_chunks = png_text_chunks(&source, &selected)?;
+    let mut result = Vec::new();
+    for keyword in &selected {
+        result.push(PngTextPreservation {
+            keyword: (*keyword).to_owned(),
+            found: source_chunks.contains_key(*keyword),
+        });
+    }
+    if source_chunks.is_empty() {
+        return Ok(result);
+    }
+
+    validate_png(&output)?;
+    let mut rewritten = output[..8].to_vec();
+    let mut offset = 8;
+    let mut inserted = false;
+    while offset < output.len() {
+        let (chunk_end, chunk_type, keyword) = chunk_at(&output, offset)?;
+        if !inserted && chunk_type == b"IDAT" {
+            for selected_keyword in &selected {
+                if let Some(chunk) = source_chunks.get(*selected_keyword) {
+                    rewritten.extend_from_slice(chunk);
+                }
+            }
+            inserted = true;
+        }
+        let remove = keyword
+            .as_deref()
+            .is_some_and(|keyword| selected.contains(&keyword));
+        if !remove {
+            rewritten.extend_from_slice(&output[offset..chunk_end]);
+        }
+        offset = chunk_end;
+    }
+    fs::write(output_path, rewritten)?;
+    Ok(result)
+}
+
+pub fn inspect_png_text(path: &Path, keywords: &[&str]) -> io::Result<HashMap<String, Vec<u8>>> {
+    png_text_chunks(&fs::read(path)?, keywords)
+}
+
+fn png_text_chunks(data: &[u8], selected: &[&str]) -> io::Result<HashMap<String, Vec<u8>>> {
+    validate_png(data)?;
+    let mut chunks = HashMap::new();
+    let mut offset = 8;
+    while offset < data.len() {
+        let (chunk_end, chunk_type, keyword) = chunk_at(data, offset)?;
+        if matches!(chunk_type, b"tEXt" | b"zTXt" | b"iTXt")
+            && let Some(keyword) = keyword
+            && selected.contains(&keyword.as_str())
+        {
+            chunks.insert(keyword, data[offset..chunk_end].to_vec());
+        }
+        offset = chunk_end;
+    }
+    Ok(chunks)
+}
+
+fn validate_png(data: &[u8]) -> io::Result<()> {
+    if data.len() < 8 || data[..8] != [137, 80, 78, 71, 13, 10, 26, 10] {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "not a PNG file"));
+    }
+    Ok(())
+}
+
+fn chunk_at(data: &[u8], offset: usize) -> io::Result<(usize, &[u8], Option<String>)> {
+    if offset + 12 > data.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "truncated PNG chunk",
+        ));
+    }
+    let length = u32::from_be_bytes(data[offset..offset + 4].try_into().unwrap()) as usize;
+    let end = offset
+        .checked_add(12)
+        .and_then(|value| value.checked_add(length))
+        .filter(|end| *end <= data.len())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid PNG chunk length"))?;
+    let chunk_type = &data[offset + 4..offset + 8];
+    let keyword = if matches!(chunk_type, b"tEXt" | b"zTXt" | b"iTXt") {
+        let payload = &data[offset + 8..offset + 8 + length];
+        payload
+            .iter()
+            .position(|byte| *byte == 0)
+            .map(|end| String::from_utf8_lossy(&payload[..end]).into_owned())
+    } else {
+        None
+    };
+    Ok((end, chunk_type, keyword))
+}

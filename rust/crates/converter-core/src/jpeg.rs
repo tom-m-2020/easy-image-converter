@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::fmt::{self, Display, Formatter};
 use std::path::Path;
 
-use crate::{AspectHandling, Dimensions, ToolCommand, build_resize_arguments};
+use crate::{AspectHandling, Dimensions, MetadataSelection, ToolCommand, build_resize_arguments};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JpegQualityMode {
@@ -104,6 +104,7 @@ pub struct JpegCommandOptions<'a> {
     pub resize_filter: &'a str,
     pub background_color: &'a str,
     pub remove_alpha: bool,
+    pub metadata: MetadataSelection,
 }
 
 pub fn build_jpeg_command(
@@ -142,6 +143,7 @@ pub fn build_jpeg_command(
             "off",
         ]));
     }
+    arguments.extend(options.metadata.magick_removal_arguments());
     arguments.extend(os_strings([
         "-interlace",
         if settings.progressive {

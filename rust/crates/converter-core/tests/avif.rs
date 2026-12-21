@@ -2,9 +2,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
 use converter_core::{
-    AspectHandling, AvifPlanSettings, AvifQualitySearch, AvifRateControl, AvifSettings, AvifYuv,
-    CollisionPolicy, Dimensions, QualitySearchDecision, ResizeCondition, TargetSize,
-    build_avif_command, build_avif_plan,
+    AspectHandling, AvifMetadataFiles, AvifPlanSettings, AvifQualitySearch, AvifRateControl,
+    AvifSettings, AvifYuv, CollisionPolicy, Dimensions, QualitySearchDecision, ResizeCondition,
+    TargetSize, build_avif_command, build_avif_plan,
 };
 use std::collections::HashSet;
 
@@ -34,6 +34,7 @@ fn quality_command_contains_requested_encoder_options() {
         Path::new("output.avif"),
         &settings(),
         AvifRateControl::Quality(60),
+        AvifMetadataFiles::default(),
     )
     .unwrap();
 
@@ -59,11 +60,33 @@ fn target_size_uses_native_avifenc_option() {
         Path::new("output.avif"),
         &settings(),
         AvifRateControl::TargetSize(100_000),
+        AvifMetadataFiles::default(),
     )
     .unwrap();
 
     assert!(contains_pair(&command.arguments, "--target-size", "100000"));
     assert!(!command.arguments.contains(&OsString::from("--qcolor")));
+}
+
+#[test]
+fn metadata_files_are_passed_explicitly() {
+    let command = build_avif_command(
+        Path::new("avifenc.exe"),
+        Path::new("intermediate.png"),
+        Path::new("output.avif"),
+        &settings(),
+        AvifRateControl::Quality(60),
+        AvifMetadataFiles {
+            icc: Some(Path::new("source.icc")),
+            exif: Some(Path::new("source.exif")),
+            xmp: Some(Path::new("source.xmp")),
+        },
+    )
+    .unwrap();
+
+    assert!(contains_pair(&command.arguments, "--icc", "source.icc"));
+    assert!(contains_pair(&command.arguments, "--exif", "source.exif"));
+    assert!(contains_pair(&command.arguments, "--xmp", "source.xmp"));
 }
 
 #[test]

@@ -61,6 +61,12 @@ export component MainWindow inherits Window {
     in-out property <string> resize-filter: "Lanczos";
     in-out property <bool> remove-alpha: false;
     in-out property <string> background-color: "white";
+    in-out property <bool> keep-icc: true;
+    in-out property <bool> keep-exif: true;
+    in-out property <bool> keep-xmp: true;
+    in-out property <bool> keep-parameters: true;
+    in-out property <bool> keep-prompt: true;
+    in-out property <bool> keep-workflow: true;
     in-out property <bool> png-interlaced: false;
     in-out property <int> png-compression-level: 9;
     in-out property <string> png-filter: "Adaptive";
@@ -228,6 +234,19 @@ export component MainWindow inherits Window {
                         CheckBox { text: "Remove alpha"; width: 120px; checked <=> root.remove-alpha; }
                         LineEdit { text <=> root.background-color; enabled: root.remove-alpha || root.aspect-handling == "Pad"; }
                     }
+                }
+            }
+
+            GroupBox {
+                title: "Keep metadata";
+                enabled: !root.converting;
+                HorizontalLayout {
+                    CheckBox { text: "ICC"; checked <=> root.keep-icc; }
+                    CheckBox { text: "EXIF"; checked <=> root.keep-exif; }
+                    CheckBox { text: "XMP"; checked <=> root.keep-xmp; }
+                    CheckBox { text: "Parameters"; checked <=> root.keep-parameters; }
+                    CheckBox { text: "Prompt"; checked <=> root.keep-prompt; }
+                    CheckBox { text: "Workflow"; checked <=> root.keep-workflow; }
                 }
             }
 

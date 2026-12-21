@@ -41,6 +41,13 @@ pub enum AvifRateControl {
     TargetSize(u64),
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AvifMetadataFiles<'a> {
+    pub icc: Option<&'a Path>,
+    pub exif: Option<&'a Path>,
+    pub xmp: Option<&'a Path>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AvifCommandError {
     QualityOutOfRange(u8),
@@ -86,6 +93,7 @@ pub fn build_avif_command(
     output_path: &Path,
     settings: &AvifSettings,
     rate_control: AvifRateControl,
+    metadata: AvifMetadataFiles<'_>,
 ) -> Result<ToolCommand, AvifCommandError> {
     if !matches!(settings.depth, 8 | 10 | 12) {
         return Err(AvifCommandError::InvalidDepth(settings.depth));
@@ -118,6 +126,21 @@ pub fn build_avif_command(
     }
     if settings.ignore_alpha {
         arguments.push("--ignore-alpha".into());
+    }
+    arguments.extend(os_strings([
+        "--ignore-icc",
+        "--ignore-exif",
+        "--ignore-xmp",
+    ]));
+    for (option, path) in [
+        ("--icc", metadata.icc),
+        ("--exif", metadata.exif),
+        ("--xmp", metadata.xmp),
+    ] {
+        if let Some(path) = path {
+            arguments.push(option.into());
+            arguments.push(path.as_os_str().to_owned());
+        }
     }
     match rate_control {
         AvifRateControl::Quality(quality) => {

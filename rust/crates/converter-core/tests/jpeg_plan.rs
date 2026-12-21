@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use converter_core::{
     AspectHandling, CollisionPolicy, Dimensions, JpegDctMethod, JpegPlanSettings, JpegQualityMode,
-    JpegSettings, JpegSubsampling, ResizeCondition, TargetSize, build_jpeg_plan, format_command,
+    JpegSettings, JpegSubsampling, MetadataSelection, ResizeCondition, TargetSize, build_jpeg_plan,
+    format_command,
 };
 
 fn settings<'a>(output: &'a Path) -> JpegPlanSettings<'a> {
@@ -27,6 +28,7 @@ fn settings<'a>(output: &'a Path) -> JpegPlanSettings<'a> {
             dct_method: JpegDctMethod::ISlow,
             subsampling: JpegSubsampling::Yuv420,
         },
+        metadata: MetadataSelection::default(),
     }
 }
 

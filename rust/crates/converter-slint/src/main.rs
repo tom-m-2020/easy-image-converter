@@ -11,12 +11,13 @@ use std::thread;
 use std::time::Duration;
 
 use converter_core::{
-    AspectHandling, AvifIntermediateOptions, AvifPlan, AvifPlanSettings, AvifQualitySearch,
-    AvifRateControl, AvifSettings, AvifYuv, CollisionPolicy, ConversionPlan, Dimensions,
-    JpegDctMethod, JpegPlanSettings, JpegQualityMode, JpegSettings, JpegSubsampling, PngFilter,
-    PngPlanSettings, PngSettings, QualitySearchDecision, ResizeCondition, TargetSize, ToolCommand,
-    build_avif_command, build_avif_intermediate_command, build_avif_plan, build_jpeg_plan,
-    build_png_plan, calculate_resize_plan, format_command,
+    AspectHandling, AvifIntermediateOptions, AvifMetadataFiles, AvifPlan, AvifPlanSettings,
+    AvifQualitySearch, AvifRateControl, AvifSettings, AvifYuv, CollisionPolicy, ConversionPlan,
+    Dimensions, JpegDctMethod, JpegPlanSettings, JpegQualityMode, JpegSettings, JpegSubsampling,
+    MetadataSelection, PngFilter, PngPlanSettings, PngSettings, QualitySearchDecision,
+    ResizeCondition, TargetSize, ToolCommand, build_avif_command, build_avif_intermediate_command,
+    build_avif_plan, build_jpeg_plan, build_png_plan, calculate_resize_plan, format_command,
+    preserve_selected_png_text,
 };
 use slint::ComponentHandle;
 
@@ -79,6 +80,12 @@ fn apply_settings(window: &MainWindow, settings: &AppSettings) {
     window.set_resize_filter(settings.resize_filter.clone().into());
     window.set_remove_alpha(settings.remove_alpha);
     window.set_background_color(settings.background_color.clone().into());
+    window.set_keep_icc(settings.keep_icc);
+    window.set_keep_exif(settings.keep_exif);
+    window.set_keep_xmp(settings.keep_xmp);
+    window.set_keep_parameters(settings.keep_parameters);
+    window.set_keep_prompt(settings.keep_prompt);
+    window.set_keep_workflow(settings.keep_workflow);
     window.set_png_interlaced(settings.png_interlaced);
     window.set_png_compression_level(i32::from(settings.png_compression_level));
     window.set_png_filter(settings.png_filter.clone().into());
@@ -133,6 +140,12 @@ fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
         resize_filter: window.get_resize_filter().to_string(),
         remove_alpha: window.get_remove_alpha(),
         background_color: window.get_background_color().to_string(),
+        keep_icc: window.get_keep_icc(),
+        keep_exif: window.get_keep_exif(),
+        keep_xmp: window.get_keep_xmp(),
+        keep_parameters: window.get_keep_parameters(),
+        keep_prompt: window.get_keep_prompt(),
+        keep_workflow: window.get_keep_workflow(),
         png_interlaced: window.get_png_interlaced(),
         png_compression_level,
         png_filter: window.get_png_filter().to_string(),
@@ -365,8 +378,29 @@ struct PlannedBatch {
 }
 
 enum PlannedJob {
-    Direct(ConversionPlan),
+    Direct(DirectConversionPlan),
     Avif(AvifConversionPlan),
+}
+
+struct DirectConversionPlan {
+    plan: ConversionPlan,
+    metadata: MetadataSelection,
+    output_kind: OutputKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutputKind {
+    Png,
+    Jpeg,
+}
+
+impl OutputKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Jpeg => "JPEG",
+        }
+    }
 }
 
 struct AvifConversionPlan {
@@ -379,6 +413,7 @@ struct AvifConversionPlan {
     resize_filter: String,
     background_color: String,
     remove_alpha: bool,
+    metadata: MetadataSelection,
 }
 
 #[derive(Clone, Copy)]
@@ -390,6 +425,17 @@ enum AvifRatePolicy {
         search_step: u8,
         maximum_bytes: u64,
     },
+}
+
+fn metadata_selection_from_window(window: &MainWindow) -> MetadataSelection {
+    MetadataSelection {
+        icc: window.get_keep_icc(),
+        exif: window.get_keep_exif(),
+        xmp: window.get_keep_xmp(),
+        parameters: window.get_keep_parameters(),
+        prompt: window.get_keep_prompt(),
+        workflow: window.get_keep_workflow(),
+    }
 }
 
 fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<PlannedBatch, String> {
@@ -426,6 +472,7 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
     let mut jobs = Vec::new();
     let mut skipped = Vec::new();
     let mut verification_tools = vec![("ImageMagick", magick_path.clone())];
+    let metadata = metadata_selection_from_window(window);
 
     match window.get_output_format().as_str() {
         "PNG - Portable Network Graphics" => {
@@ -450,6 +497,7 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                     compression_level,
                     filter: png_filter_from_text(&window.get_png_filter())?,
                 },
+                metadata,
             };
             for (offset, input_path) in files.iter().enumerate() {
                 let source = image_dimensions(input_path)?;
@@ -464,6 +512,8 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                     ),
                     &mut jobs,
                     &mut skipped,
+                    metadata,
+                    OutputKind::Png,
                 )?;
             }
         }
@@ -496,6 +546,7 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                     dct_method: jpeg_dct_from_text(&window.get_jpeg_dct_method())?,
                     subsampling: jpeg_subsampling_from_text(&window.get_jpeg_subsampling())?,
                 },
+                metadata,
             };
             for (offset, input_path) in files.iter().enumerate() {
                 let source = image_dimensions(input_path)?;
@@ -510,6 +561,8 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                     ),
                     &mut jobs,
                     &mut skipped,
+                    metadata,
+                    OutputKind::Jpeg,
                 )?;
             }
         }
@@ -590,6 +643,7 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                         resize_filter: resize_filter.to_string(),
                         background_color: background_color.to_string(),
                         remove_alpha: window.get_remove_alpha(),
+                        metadata,
                     })),
                     None => skipped.push(input_path.clone()),
                 }
@@ -610,9 +664,15 @@ fn collect_plan(
     result: Result<Option<ConversionPlan>, converter_core::PlanError>,
     jobs: &mut Vec<PlannedJob>,
     skipped: &mut Vec<PathBuf>,
+    metadata: MetadataSelection,
+    output_kind: OutputKind,
 ) -> Result<(), String> {
     match result.map_err(|error| format!("{}: {error}", input_path.display()))? {
-        Some(plan) => jobs.push(PlannedJob::Direct(plan)),
+        Some(plan) => jobs.push(PlannedJob::Direct(DirectConversionPlan {
+            plan,
+            metadata,
+            output_kind,
+        })),
         None => skipped.push(input_path.to_path_buf()),
     }
     Ok(())
@@ -625,11 +685,11 @@ fn format_batch_preview(batch: &PlannedBatch) -> String {
             PlannedJob::Direct(plan) => preview.push(format!(
                 "[{}] {} -> {} ({} x {})\n{}",
                 offset + 1,
-                plan.input_path.display(),
-                plan.output_path.display(),
-                plan.dimensions.width,
-                plan.dimensions.height,
-                format_command(&plan.command)
+                plan.plan.input_path.display(),
+                plan.plan.output_path.display(),
+                plan.plan.dimensions.width,
+                plan.plan.dimensions.height,
+                format_command(&plan.plan.command)
             )),
             PlannedJob::Avif(avif) => {
                 let intermediate = Path::new(r"<temporary>\intermediate.png");
@@ -649,6 +709,7 @@ fn format_batch_preview(batch: &PlannedBatch) -> String {
                     candidate,
                     &avif.settings,
                     rate_control,
+                    AvifMetadataFiles::default(),
                 )
                 .map(|command| format_command(&command))
                 .unwrap_or_else(|error| format!("Invalid avifenc command: {error}"));
@@ -759,10 +820,7 @@ fn execute_batch(
             ),
         );
         let result = match &job {
-            PlannedJob::Direct(plan) => {
-                post_log(&window, format_command(&plan.command));
-                run_tool_command(&plan.command, &cancellation, &window)
-            }
+            PlannedJob::Direct(plan) => run_direct_conversion(plan, &cancellation, &window),
             PlannedJob::Avif(plan) => run_avif_conversion(plan, &cancellation, &window),
         };
         match result {
@@ -793,6 +851,150 @@ fn execute_batch(
     finish_conversion(&window, converted, skipped, failed, false);
 }
 
+fn run_direct_conversion(
+    direct: &DirectConversionPlan,
+    cancellation: &AtomicBool,
+    window: &slint::Weak<MainWindow>,
+) -> Result<(), String> {
+    let source_profiles = inspect_and_log_metadata(
+        &direct.plan.command.program,
+        &direct.plan.input_path,
+        direct.metadata,
+        direct.output_kind.name(),
+        window,
+    )?;
+    post_log(window, format_command(&direct.plan.command));
+    run_tool_command(&direct.plan.command, cancellation, window)?;
+
+    if direct.output_kind == OutputKind::Png {
+        let preserved = preserve_selected_png_text(
+            &direct.plan.input_path,
+            &direct.plan.output_path,
+            direct.metadata,
+        )
+        .map_err(|error| format!("PNG text metadata preservation failed: {error}"))?;
+        for field in preserved {
+            if field.found {
+                post_log(window, format!("Metadata {}: preserved.", field.keyword));
+            }
+        }
+    }
+
+    verify_preserved_profiles(
+        &direct.plan.command.program,
+        &direct.plan.output_path,
+        direct.metadata,
+        &source_profiles,
+        window,
+    )
+}
+
+fn inspect_and_log_metadata(
+    magick_path: &Path,
+    input_path: &Path,
+    selection: MetadataSelection,
+    output_format: &str,
+    window: &slint::Weak<MainWindow>,
+) -> Result<HashSet<String>, String> {
+    let profiles = inspect_profiles(magick_path, input_path)?;
+    for (name, enabled) in [
+        ("ICC", selection.icc),
+        ("EXIF", selection.exif),
+        ("XMP", selection.xmp),
+    ] {
+        let present = profiles.contains(&name.to_ascii_lowercase());
+        let status = if !enabled {
+            "disabled"
+        } else if present {
+            "present; preserving"
+        } else {
+            "missing"
+        };
+        post_log(window, format!("Metadata {name}: {status}."));
+    }
+    for (name, enabled) in selection.text_keywords() {
+        if !enabled {
+            post_log(window, format!("Metadata {name}: disabled."));
+            continue;
+        }
+        let present = inspect_property(magick_path, input_path, name)?;
+        if !present {
+            post_log(window, format!("Metadata {name}: missing."));
+        } else if output_format == "PNG" {
+            post_log(window, format!("Metadata {name}: present; preserving."));
+        } else {
+            post_log(
+                window,
+                format!(
+                    "Metadata {name}: present but unsupported for {output_format}; not preserved."
+                ),
+            );
+        }
+    }
+    Ok(profiles)
+}
+
+fn inspect_profiles(magick_path: &Path, input_path: &Path) -> Result<HashSet<String>, String> {
+    let output = Command::new(magick_path)
+        .args(["identify", "-quiet", "-format", "%[profiles]", "--"])
+        .arg(input_path)
+        .output()
+        .map_err(|error| format!("Metadata inspection failed: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Metadata profile inspection failed for {}: {}",
+            input_path.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .split(|character: char| character.is_whitespace() || character == ',')
+        .filter(|value| !value.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect())
+}
+
+fn inspect_property(magick_path: &Path, input_path: &Path, name: &str) -> Result<bool, String> {
+    let format = format!("%[property:{name}]");
+    let output = Command::new(magick_path)
+        .args(["identify", "-quiet", "-format", format.as_str(), "--"])
+        .arg(input_path)
+        .output()
+        .map_err(|error| format!("Metadata {name} inspection failed: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Metadata {name} inspection failed for {}: {}",
+            input_path.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(!output.stdout.is_empty())
+}
+
+fn verify_preserved_profiles(
+    magick_path: &Path,
+    output_path: &Path,
+    selection: MetadataSelection,
+    source_profiles: &HashSet<String>,
+    window: &slint::Weak<MainWindow>,
+) -> Result<(), String> {
+    let output_profiles = inspect_profiles(magick_path, output_path)?;
+    for (name, enabled) in [
+        ("ICC", selection.icc),
+        ("EXIF", selection.exif),
+        ("XMP", selection.xmp),
+    ] {
+        let key = name.to_ascii_lowercase();
+        if enabled && source_profiles.contains(&key) {
+            if !output_profiles.contains(&key) {
+                return Err(format!("Metadata {name}: preservation failed."));
+            }
+            post_log(window, format!("Metadata {name}: preserved."));
+        }
+    }
+    Ok(())
+}
+
 fn verify_tool(name: &str, path: &Path, window: &slint::Weak<MainWindow>) -> Result<(), String> {
     let version_argument = if name == "ImageMagick" {
         "-version"
@@ -820,7 +1022,11 @@ fn verify_tool(name: &str, path: &Path, window: &slint::Weak<MainWindow>) -> Res
 
 fn job_details(job: &PlannedJob) -> (&Path, &Path, Dimensions) {
     match job {
-        PlannedJob::Direct(plan) => (&plan.input_path, &plan.output_path, plan.dimensions),
+        PlannedJob::Direct(plan) => (
+            &plan.plan.input_path,
+            &plan.plan.output_path,
+            plan.plan.dimensions,
+        ),
         PlannedJob::Avif(plan) => (
             &plan.plan.input_path,
             &plan.plan.output_path,
@@ -864,6 +1070,72 @@ fn avif_policy_description(policy: AvifRatePolicy) -> String {
             "AVIF strict maximum: start at quality {starting_quality}, step {search_step}, maximum {maximum_bytes} bytes"
         ),
     }
+}
+
+#[derive(Default)]
+struct PreparedAvifMetadata {
+    icc: Option<PathBuf>,
+    exif: Option<PathBuf>,
+    xmp: Option<PathBuf>,
+}
+
+impl PreparedAvifMetadata {
+    fn files(&self) -> AvifMetadataFiles<'_> {
+        AvifMetadataFiles {
+            icc: self.icc.as_deref(),
+            exif: self.exif.as_deref(),
+            xmp: self.xmp.as_deref(),
+        }
+    }
+}
+
+fn prepare_avif_metadata(
+    plan: &AvifConversionPlan,
+    temp_directory: &Path,
+    cancellation: &AtomicBool,
+    window: &slint::Weak<MainWindow>,
+) -> Result<PreparedAvifMetadata, String> {
+    let profiles = inspect_and_log_metadata(
+        &plan.magick_path,
+        &plan.plan.input_path,
+        plan.metadata,
+        "AVIF",
+        window,
+    )?;
+    let mut prepared = PreparedAvifMetadata::default();
+    for (name, enabled, slot) in [
+        ("icc", plan.metadata.icc, &mut prepared.icc),
+        ("exif", plan.metadata.exif, &mut prepared.exif),
+        ("xmp", plan.metadata.xmp, &mut prepared.xmp),
+    ] {
+        if !enabled || !profiles.contains(name) {
+            continue;
+        }
+        let path = temp_directory.join(format!("source.{name}"));
+        let command = ToolCommand {
+            program: plan.magick_path.clone(),
+            arguments: vec![
+                plan.plan.input_path.as_os_str().to_owned(),
+                format!("{name}:{}", path.display()).into(),
+            ],
+        };
+        post_log(window, format_command(&command));
+        run_tool_command(&command, cancellation, window).map_err(|error| {
+            format!(
+                "Metadata {} extraction failed: {error}",
+                name.to_ascii_uppercase()
+            )
+        })?;
+        post_log(
+            window,
+            format!(
+                "Metadata {}: extracted and included in every AVIF candidate.",
+                name.to_ascii_uppercase()
+            ),
+        );
+        *slot = Some(path);
+    }
+    Ok(prepared)
 }
 
 fn run_avif_conversion(
@@ -913,6 +1185,8 @@ fn run_avif_conversion_in_directory(
     .map_err(|error| error.to_string())?;
     post_log(window, format_command(&magick));
     run_tool_command(&magick, cancellation, window)?;
+    let prepared_metadata = prepare_avif_metadata(plan, temp_directory, cancellation, window)?;
+    let metadata = prepared_metadata.files();
 
     match plan.rate_policy {
         AvifRatePolicy::Quality(quality) => {
@@ -921,10 +1195,16 @@ fn run_avif_conversion_in_directory(
                 &intermediate,
                 &candidate,
                 AvifRateControl::Quality(quality),
+                metadata,
                 cancellation,
                 window,
             )?;
-            copy_output(&candidate, &plan.plan.output_path)
+            finalize_avif_output(
+                &candidate,
+                &plan.plan.output_path,
+                &prepared_metadata,
+                window,
+            )
         }
         AvifRatePolicy::TargetSize(bytes) => {
             run_avif_encode(
@@ -932,10 +1212,16 @@ fn run_avif_conversion_in_directory(
                 &intermediate,
                 &candidate,
                 AvifRateControl::TargetSize(bytes),
+                metadata,
                 cancellation,
                 window,
             )?;
-            copy_output(&candidate, &plan.plan.output_path)
+            finalize_avif_output(
+                &candidate,
+                &plan.plan.output_path,
+                &prepared_metadata,
+                window,
+            )
         }
         AvifRatePolicy::StrictMaximum {
             starting_quality,
@@ -952,6 +1238,7 @@ fn run_avif_conversion_in_directory(
                     &intermediate,
                     &candidate,
                     AvifRateControl::Quality(quality),
+                    metadata,
                     cancellation,
                     window,
                 )?;
@@ -972,7 +1259,12 @@ fn run_avif_conversion_in_directory(
                                 "Selected quality {selected}; final size is within {maximum_bytes} bytes."
                             ),
                         );
-                        return copy_output(&best, &plan.plan.output_path);
+                        return finalize_avif_output(
+                            &best,
+                            &plan.plan.output_path,
+                            &prepared_metadata,
+                            window,
+                        );
                     }
                     QualitySearchDecision::NoFit => {
                         return Err(format!(
@@ -990,6 +1282,7 @@ fn run_avif_encode(
     intermediate: &Path,
     candidate: &Path,
     rate_control: AvifRateControl,
+    metadata: AvifMetadataFiles<'_>,
     cancellation: &AtomicBool,
     window: &slint::Weak<MainWindow>,
 ) -> Result<(), String> {
@@ -999,6 +1292,7 @@ fn run_avif_encode(
         candidate,
         &plan.settings,
         rate_control,
+        metadata,
     )
     .map_err(|error| error.to_string())?;
     post_log(window, format_command(&command));
@@ -1009,6 +1303,37 @@ fn copy_output(source: &Path, destination: &Path) -> Result<(), String> {
     fs::copy(source, destination)
         .map(|_| ())
         .map_err(|error| format!("Could not write {}: {error}", destination.display()))
+}
+
+fn finalize_avif_output(
+    source: &Path,
+    destination: &Path,
+    metadata: &PreparedAvifMetadata,
+    window: &slint::Weak<MainWindow>,
+) -> Result<(), String> {
+    copy_output(source, destination)?;
+    let output = fs::read(destination)
+        .map_err(|error| format!("Could not inspect finished AVIF metadata: {error}"))?;
+    for (name, path) in [
+        ("ICC", metadata.icc.as_deref()),
+        ("EXIF", metadata.exif.as_deref()),
+        ("XMP", metadata.xmp.as_deref()),
+    ] {
+        let Some(path) = path else {
+            continue;
+        };
+        let expected = fs::read(path)
+            .map_err(|error| format!("Metadata {name} round-trip check failed: {error}"))?;
+        if expected.is_empty()
+            || !output
+                .windows(expected.len())
+                .any(|window| window == expected)
+        {
+            return Err(format!("Metadata {name}: preservation failed."));
+        }
+        post_log(window, format!("Metadata {name}: preserved."));
+    }
+    Ok(())
 }
 
 fn run_tool_command(

@@ -3,8 +3,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use converter_core::{
-    AspectHandling, CollisionPolicy, Dimensions, PngFilter, PngPlanSettings, PngSettings,
-    ResizeCondition, TargetSize, build_png_plan, format_command,
+    AspectHandling, CollisionPolicy, Dimensions, MetadataSelection, PngFilter, PngPlanSettings,
+    PngSettings, ResizeCondition, TargetSize, build_png_plan, format_command,
 };
 
 fn settings<'a>(output: &'a Path) -> PngPlanSettings<'a> {
@@ -25,6 +25,7 @@ fn settings<'a>(output: &'a Path) -> PngPlanSettings<'a> {
             compression_level: 9,
             filter: PngFilter::Adaptive,
         },
+        metadata: MetadataSelection::default(),
     }
 }
 

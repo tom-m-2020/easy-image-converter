@@ -5,9 +5,9 @@ use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
 
 use crate::{
-    AspectHandling, Dimensions, JpegCommandOptions, JpegSettings, PngCommandOptions, PngSettings,
-    ResizeCondition, ResizeError, TargetSize, ToolCommand, build_jpeg_command, build_png_command,
-    calculate_resize_plan, should_resize,
+    AspectHandling, Dimensions, JpegCommandOptions, JpegSettings, MetadataSelection,
+    PngCommandOptions, PngSettings, ResizeCondition, ResizeError, TargetSize, ToolCommand,
+    build_jpeg_command, build_png_command, calculate_resize_plan, should_resize,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +31,7 @@ pub struct PngPlanSettings<'a> {
     pub background_color: &'a str,
     pub remove_alpha: bool,
     pub png: PngSettings,
+    pub metadata: MetadataSelection,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +48,7 @@ pub struct JpegPlanSettings<'a> {
     pub background_color: &'a str,
     pub remove_alpha: bool,
     pub jpeg: JpegSettings,
+    pub metadata: MetadataSelection,
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +150,7 @@ pub fn build_jpeg_plan(
             resize_filter: settings.resize_filter,
             background_color: settings.background_color,
             remove_alpha: settings.remove_alpha,
+            metadata: settings.metadata,
         },
     )
     .map_err(|error| PlanError::Jpeg(error.to_string()))?;
@@ -250,6 +253,7 @@ pub fn build_png_plan(
             resize_filter: settings.resize_filter,
             background_color: settings.background_color,
             remove_alpha: settings.remove_alpha,
+            metadata: settings.metadata,
         },
     )
     .map_err(|error| PlanError::Png(error.to_string()))?;

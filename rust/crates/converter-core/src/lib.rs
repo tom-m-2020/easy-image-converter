@@ -1,18 +1,23 @@
 mod avif;
 mod command;
 mod jpeg;
+mod metadata;
 mod plan;
 mod png;
 mod resize;
 
 pub use avif::{
-    AvifCommandError, AvifIntermediateOptions, AvifQualitySearch, AvifRateControl, AvifSettings,
-    AvifYuv, QualitySearchDecision, build_avif_command, build_avif_intermediate_command,
+    AvifCommandError, AvifIntermediateOptions, AvifMetadataFiles, AvifQualitySearch,
+    AvifRateControl, AvifSettings, AvifYuv, QualitySearchDecision, build_avif_command,
+    build_avif_intermediate_command,
 };
 pub use command::ToolCommand;
 pub use jpeg::{
     JpegCommandError, JpegCommandOptions, JpegDctMethod, JpegQualityMode, JpegSettings,
     JpegSubsampling, build_jpeg_command,
+};
+pub use metadata::{
+    MetadataSelection, PngTextPreservation, inspect_png_text, preserve_selected_png_text,
 };
 pub use plan::{
     AvifPlan, AvifPlanSettings, CollisionPolicy, ConversionPlan, JpegPlanSettings, PlanError,
