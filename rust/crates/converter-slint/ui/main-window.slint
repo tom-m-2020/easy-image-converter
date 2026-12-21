@@ -2,6 +2,7 @@ import { Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView, SpinBox, Te
 
 export component SettingsWindow inherits Window {
     title: "Settings";
+    icon: @image-url("../assets/app-icon.png");
     width: 620px;
     height: 230px;
 
@@ -36,6 +37,7 @@ export component SettingsWindow inherits Window {
 
 export component FormatSettingsWindow inherits Window {
     title: root.format-name + " settings";
+    icon: @image-url("../assets/app-icon.png");
     width: 560px;
     height: root.format-name == "AVIF" ? 470px : 390px;
 
@@ -182,6 +184,7 @@ export component FormatSettingsWindow inherits Window {
 
 export component AboutWindow inherits Window {
     title: "About Easy Image Converter";
+    icon: @image-url("../assets/app-icon.png");
     width: 420px;
     height: 210px;
     in property <string> version: "Unknown";
@@ -200,6 +203,7 @@ export component AboutWindow inherits Window {
 
 export component MainWindow inherits Window {
     title: "Easy Image Converter - Rust prototype";
+    icon: @image-url("../assets/app-icon.png");
     preferred-width: 720px;
     preferred-height: 620px;
     min-width: 520px;
