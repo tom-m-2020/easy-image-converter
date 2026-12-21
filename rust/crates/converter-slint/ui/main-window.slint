@@ -479,6 +479,9 @@ export component MainWindow inherits Window {
                     read-only: true;
                     wrap: word-wrap;
                     min-height: 180px;
+                    changed content-height => {
+                        self.content-y = min(0px, self.visible-height - self.content-height);
+                    }
                 }
             }
         }
