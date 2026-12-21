@@ -34,6 +34,170 @@ export component SettingsWindow inherits Window {
     }
 }
 
+export component FormatSettingsWindow inherits Window {
+    title: root.format-name + " settings";
+    width: 560px;
+    height: root.format-name == "AVIF" ? 470px : 390px;
+
+    in-out property <string> format-name: "PNG";
+    in-out property <bool> png-interlaced;
+    in-out property <int> png-compression-level: 9;
+    in-out property <string> png-filter: "Adaptive";
+    in-out property <bool> jpeg-use-estimated-quality;
+    in-out property <int> jpeg-quality: 85;
+    in-out property <bool> jpeg-progressive;
+    in-out property <bool> jpeg-optimize-huffman: true;
+    in-out property <string> jpeg-dct-method: "Default";
+    in-out property <string> jpeg-subsampling: "Automatic";
+    in-out property <int> webp-quality: 75;
+    in-out property <bool> webp-lossless;
+    in-out property <bool> webp-target-size-enabled;
+    in-out property <int> webp-target-size-kb: 100;
+    in-out property <int> webp-method: 4;
+    in-out property <int> webp-filter-strength: 60;
+    in-out property <int> webp-filter-sharpness;
+    in-out property <bool> webp-use-sharp-yuv;
+    in-out property <bool> avif-quality-enabled: true;
+    in-out property <int> avif-quality: 60;
+    in-out property <bool> avif-maximum-bytes-enabled;
+    in-out property <string> avif-maximum-bytes: "100000";
+    in-out property <int> avif-search-step: 5;
+    in-out property <string> avif-depth: "10";
+    in-out property <string> avif-yuv: "420";
+    in-out property <string> avif-codec: "aom";
+    in-out property <int> avif-speed;
+    in-out property <string> avif-jobs: "all";
+    in-out property <bool> avif-sharp-yuv: true;
+    callback save-format-settings();
+    callback cancel-format-settings();
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            Text { text: "Format"; width: 160px; vertical-alignment: center; }
+            ComboBox { model: ["PNG", "JPEG", "WebP", "AVIF"]; current-value <=> root.format-name; }
+        }
+
+        if root.format-name == "PNG": VerticalLayout {
+            spacing: 8px;
+            CheckBox { text: "Interlaced"; checked <=> root.png-interlaced; }
+            HorizontalLayout {
+                Text { text: "Compression level"; width: 160px; vertical-alignment: center; }
+                SpinBox { minimum: 0; maximum: 9; value <=> root.png-compression-level; }
+            }
+            HorizontalLayout {
+                Text { text: "PNG filter"; width: 160px; vertical-alignment: center; }
+                ComboBox { model: ["Adaptive", "None", "Sub", "Up", "Average", "Paeth"]; current-value <=> root.png-filter; }
+            }
+        }
+
+        if root.format-name == "JPEG": VerticalLayout {
+            spacing: 8px;
+            CheckBox { text: "Use estimated quality when possible"; checked <=> root.jpeg-use-estimated-quality; }
+            HorizontalLayout {
+                Text { text: "Quality"; width: 160px; vertical-alignment: center; }
+                SpinBox { minimum: 1; maximum: 100; value <=> root.jpeg-quality; enabled: !root.jpeg-use-estimated-quality; }
+            }
+            CheckBox { text: "Progressive"; checked <=> root.jpeg-progressive; }
+            CheckBox { text: "Optimize Huffman tables"; checked <=> root.jpeg-optimize-huffman; }
+            HorizontalLayout {
+                Text { text: "DCT method"; width: 160px; vertical-alignment: center; }
+                ComboBox { model: ["Default", "Fastest", "Float", "IFast", "ISlow"]; current-value <=> root.jpeg-dct-method; }
+            }
+            HorizontalLayout {
+                Text { text: "Subsampling"; width: 160px; vertical-alignment: center; }
+                ComboBox { model: ["Automatic", "4:4:4", "4:2:2", "4:2:0"]; current-value <=> root.jpeg-subsampling; }
+            }
+        }
+
+        if root.format-name == "WebP": VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                Text { text: "Quality"; width: 160px; vertical-alignment: center; }
+                SpinBox { minimum: 0; maximum: 100; value <=> root.webp-quality; enabled: !root.webp-lossless; }
+            }
+            CheckBox { text: "Lossless"; checked <=> root.webp-lossless; }
+            HorizontalLayout {
+                CheckBox { text: "Target size (kB)"; width: 160px; checked <=> root.webp-target-size-enabled; enabled: !root.webp-lossless; }
+                SpinBox { minimum: 1; maximum: 2000000; value <=> root.webp-target-size-kb; enabled: root.webp-target-size-enabled && !root.webp-lossless; }
+            }
+            HorizontalLayout {
+                Text { text: "Compression method"; width: 160px; vertical-alignment: center; }
+                SpinBox { minimum: 0; maximum: 6; value <=> root.webp-method; }
+            }
+            HorizontalLayout {
+                Text { text: "Filter strength"; width: 160px; vertical-alignment: center; }
+                SpinBox { minimum: 0; maximum: 100; value <=> root.webp-filter-strength; enabled: !root.webp-lossless; }
+            }
+            HorizontalLayout {
+                Text { text: "Filter sharpness"; width: 160px; vertical-alignment: center; }
+                SpinBox { minimum: 0; maximum: 7; value <=> root.webp-filter-sharpness; enabled: !root.webp-lossless; }
+            }
+            CheckBox { text: "Use sharp RGB to YUV conversion"; checked <=> root.webp-use-sharp-yuv; enabled: !root.webp-lossless; }
+        }
+
+        if root.format-name == "AVIF": VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                CheckBox { text: "Color quality"; width: 160px; checked <=> root.avif-quality-enabled; }
+                SpinBox { minimum: 0; maximum: 100; value <=> root.avif-quality; enabled: root.avif-quality-enabled; }
+            }
+            HorizontalLayout {
+                CheckBox { text: "Maximum bytes"; width: 160px; checked <=> root.avif-maximum-bytes-enabled; }
+                LineEdit { text <=> root.avif-maximum-bytes; enabled: root.avif-maximum-bytes-enabled; }
+            }
+            HorizontalLayout {
+                Text { text: "Search step"; width: 160px; vertical-alignment: center; }
+                SpinBox { minimum: 1; maximum: 100; value <=> root.avif-search-step; enabled: root.avif-quality-enabled && root.avif-maximum-bytes-enabled; }
+            }
+            HorizontalLayout {
+                Text { text: "Depth"; width: 160px; vertical-alignment: center; }
+                ComboBox { model: ["8", "10", "12"]; current-value <=> root.avif-depth; }
+                Text { text: "YUV"; vertical-alignment: center; }
+                ComboBox { model: ["444", "422", "420", "400"]; current-value <=> root.avif-yuv; }
+            }
+            HorizontalLayout {
+                Text { text: "Codec"; width: 160px; vertical-alignment: center; }
+                ComboBox { model: ["aom", "rav1e", "svt"]; current-value <=> root.avif-codec; }
+                Text { text: "Speed"; vertical-alignment: center; }
+                SpinBox { minimum: 0; maximum: 10; value <=> root.avif-speed; }
+            }
+            HorizontalLayout {
+                Text { text: "Worker jobs"; width: 160px; vertical-alignment: center; }
+                LineEdit { text <=> root.avif-jobs; }
+            }
+            CheckBox { text: "Use SharpYUV for YUV 4:2:0"; checked <=> root.avif-sharp-yuv; }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: "Save"; clicked => { root.save-format-settings(); } }
+            Button { text: "Cancel"; clicked => { root.cancel-format-settings(); } }
+        }
+    }
+}
+
+export component AboutWindow inherits Window {
+    title: "About Easy Image Converter";
+    width: 420px;
+    height: 210px;
+    in property <string> version: "Unknown";
+    callback close-about();
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 10px;
+        Text { text: "Easy Image Converter"; font-size: 20px; font-weight: 700; horizontal-alignment: center; }
+        Text { text: "Rust + Slint prototype"; horizontal-alignment: center; }
+        Text { text: "Version " + root.version; horizontal-alignment: center; }
+        Rectangle { vertical-stretch: 1; }
+        Button { text: "OK"; clicked => { root.close-about(); } }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "Easy Image Converter - Rust prototype";
     width: 720px;
@@ -101,12 +265,32 @@ export component MainWindow inherits Window {
 
     callback select-images();
     callback select-output-folder();
-    callback open-settings();
+    callback open-format-settings();
+    callback open-dependency-settings();
+    callback show-about();
+    callback exit-application();
     callback preview-conversion();
     callback start-conversion();
     callback cancel-conversion();
     callback width-edited(string);
     callback height-edited(string);
+
+    MenuBar {
+        Menu {
+            title: "File";
+            MenuItem { title: "Select images..."; activated => { root.select-images(); } }
+            MenuSeparator { }
+            MenuItem { title: "Exit"; activated => { root.exit-application(); } }
+        }
+        Menu {
+            title: "Tools";
+            MenuItem { title: "Settings..."; activated => { root.open-dependency-settings(); } }
+        }
+        Menu {
+            title: "Help";
+            MenuItem { title: "About"; activated => { root.show-about(); } }
+        }
+    }
 
     ScrollView {
         VerticalLayout {
@@ -138,10 +322,13 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         Text { text: "Format"; width: 120px; vertical-alignment: center; }
                         ComboBox {
-                            model: ["PNG - Portable Network Graphics", "JPEG - JPEG / JFIF", "WebP - WebP", "AVIF - AV1 Image File Format"];
+                            model: ["Same as original", "PNG - Portable Network Graphics", "JPEG - JPEG / JFIF", "WebP - WebP", "AVIF - AV1 Image File Format"];
                             current-value <=> root.output-format;
                         }
-                        Button { text: "Settings..."; clicked => { root.open-settings(); } }
+                        Button { text: "Settings..."; clicked => { root.open-format-settings(); } }
+                    }
+                    if root.output-format == "Same as original": Text {
+                        text: "Each input uses the saved settings for its own format.";
                     }
                     HorizontalLayout {
                         Text { text: "Filename template"; width: 120px; vertical-alignment: center; }
@@ -255,155 +442,6 @@ export component MainWindow inherits Window {
                     CheckBox { text: "Parameters"; checked <=> root.keep-parameters; }
                     CheckBox { text: "Prompt"; checked <=> root.keep-prompt; }
                     CheckBox { text: "Workflow"; checked <=> root.keep-workflow; }
-                }
-            }
-
-            if root.output-format == "PNG - Portable Network Graphics": GroupBox {
-                title: "PNG settings";
-                enabled: !root.converting;
-                VerticalLayout {
-                    spacing: 8px;
-                    CheckBox { text: "Interlaced"; checked <=> root.png-interlaced; }
-                    HorizontalLayout {
-                        Text { text: "Compression level"; width: 120px; vertical-alignment: center; }
-                        SpinBox {
-                            minimum: 0;
-                            maximum: 9;
-                            value <=> root.png-compression-level;
-                        }
-                    }
-                    HorizontalLayout {
-                        Text { text: "PNG filter"; width: 120px; vertical-alignment: center; }
-                        ComboBox {
-                            model: ["Adaptive", "None", "Sub", "Up", "Average", "Paeth"];
-                            current-value <=> root.png-filter;
-                        }
-                    }
-                }
-            }
-
-            if root.output-format == "JPEG - JPEG / JFIF": GroupBox {
-                title: "JPEG settings";
-                enabled: !root.converting;
-                VerticalLayout {
-                    spacing: 8px;
-                    CheckBox {
-                        text: "Use estimated quality when possible";
-                        checked <=> root.jpeg-use-estimated-quality;
-                    }
-                    HorizontalLayout {
-                        Text { text: "Quality"; width: 120px; vertical-alignment: center; }
-                        SpinBox {
-                            minimum: 1;
-                            maximum: 100;
-                            value <=> root.jpeg-quality;
-                            enabled: !root.jpeg-use-estimated-quality;
-                        }
-                    }
-                    CheckBox { text: "Progressive"; checked <=> root.jpeg-progressive; }
-                    CheckBox { text: "Optimize Huffman tables"; checked <=> root.jpeg-optimize-huffman; }
-                    HorizontalLayout {
-                        Text { text: "DCT method"; width: 120px; vertical-alignment: center; }
-                        ComboBox {
-                            model: ["Default", "Fastest", "Float", "IFast", "ISlow"];
-                            current-value <=> root.jpeg-dct-method;
-                        }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Subsampling"; width: 120px; vertical-alignment: center; }
-                        ComboBox {
-                            model: ["Automatic", "4:4:4", "4:2:2", "4:2:0"];
-                            current-value <=> root.jpeg-subsampling;
-                        }
-                    }
-                }
-            }
-
-            if root.output-format == "WebP - WebP": GroupBox {
-                title: "WebP settings";
-                enabled: !root.converting;
-                VerticalLayout {
-                    spacing: 8px;
-                    HorizontalLayout {
-                        Text { text: "Quality"; width: 160px; vertical-alignment: center; }
-                        SpinBox { minimum: 0; maximum: 100; value <=> root.webp-quality; }
-                    }
-                    CheckBox { text: "Lossless"; checked <=> root.webp-lossless; }
-                    HorizontalLayout {
-                        CheckBox { text: "Target size (kB)"; width: 160px; checked <=> root.webp-target-size-enabled; }
-                        SpinBox {
-                            minimum: 1;
-                            maximum: 2000000;
-                            value <=> root.webp-target-size-kb;
-                            enabled: root.webp-target-size-enabled;
-                        }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Compression method"; width: 160px; vertical-alignment: center; }
-                        SpinBox { minimum: 0; maximum: 6; value <=> root.webp-method; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Filter strength"; width: 160px; vertical-alignment: center; }
-                        SpinBox { minimum: 0; maximum: 100; value <=> root.webp-filter-strength; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Filter sharpness"; width: 160px; vertical-alignment: center; }
-                        SpinBox { minimum: 0; maximum: 7; value <=> root.webp-filter-sharpness; }
-                    }
-                    CheckBox {
-                        text: "Use sharp RGB to YUV conversion";
-                        checked <=> root.webp-use-sharp-yuv;
-                    }
-                }
-            }
-
-            if root.output-format == "AVIF - AV1 Image File Format": GroupBox {
-                title: "AVIF settings";
-                enabled: !root.converting;
-                VerticalLayout {
-                    spacing: 8px;
-                    HorizontalLayout {
-                        CheckBox { text: "Color quality"; width: 160px; checked <=> root.avif-quality-enabled; }
-                        SpinBox {
-                            minimum: 0;
-                            maximum: 100;
-                            value <=> root.avif-quality;
-                            enabled: root.avif-quality-enabled;
-                        }
-                    }
-                    HorizontalLayout {
-                        CheckBox { text: "Maximum bytes"; width: 160px; checked <=> root.avif-maximum-bytes-enabled; }
-                        LineEdit {
-                            text <=> root.avif-maximum-bytes;
-                            enabled: root.avif-maximum-bytes-enabled;
-                        }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Search step"; width: 160px; vertical-alignment: center; }
-                        SpinBox {
-                            minimum: 1;
-                            maximum: 100;
-                            value <=> root.avif-search-step;
-                            enabled: root.avif-quality-enabled && root.avif-maximum-bytes-enabled;
-                        }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Depth"; width: 160px; vertical-alignment: center; }
-                        ComboBox { model: ["8", "10", "12"]; current-value <=> root.avif-depth; }
-                        Text { text: "YUV"; vertical-alignment: center; }
-                        ComboBox { model: ["444", "422", "420", "400"]; current-value <=> root.avif-yuv; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Codec"; width: 160px; vertical-alignment: center; }
-                        ComboBox { model: ["aom", "rav1e", "svt"]; current-value <=> root.avif-codec; }
-                        Text { text: "Speed"; vertical-alignment: center; }
-                        SpinBox { minimum: 0; maximum: 10; value <=> root.avif-speed; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Worker jobs"; width: 160px; vertical-alignment: center; }
-                        LineEdit { text <=> root.avif-jobs; }
-                    }
-                    CheckBox { text: "Use SharpYUV for YUV 4:2:0"; checked <=> root.avif-sharp-yuv; }
                 }
             }
 

@@ -30,6 +30,8 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 fn main() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
     let settings_window = SettingsWindow::new()?;
+    let format_settings_window = FormatSettingsWindow::new()?;
+    let about_window = AboutWindow::new()?;
     let selected_files = Rc::new(RefCell::new(Vec::<PathBuf>::new()));
     let cancellation = Arc::new(AtomicBool::new(false));
 
@@ -44,6 +46,8 @@ fn main() -> Result<(), slint::PlatformError> {
     connect_file_picker(&window, Rc::clone(&selected_files));
     connect_output_folder_picker(&window);
     connect_settings(&window, &settings_window);
+    connect_format_settings(&window, &format_settings_window);
+    connect_menu(&window, &about_window);
     connect_keep_ratio(&window, Rc::clone(&selected_files));
     connect_preview(&window, Rc::clone(&selected_files));
     connect_conversion(&window, selected_files, cancellation);
@@ -222,7 +226,7 @@ fn connect_output_folder_picker(window: &MainWindow) {
 fn connect_settings(window: &MainWindow, settings_window: &SettingsWindow) {
     let weak_window = window.as_weak();
     let weak_settings = settings_window.as_weak();
-    window.on_open_settings(move || {
+    window.on_open_dependency_settings(move || {
         let (Some(window), Some(settings)) = (weak_window.upgrade(), weak_settings.upgrade())
         else {
             return;
@@ -281,6 +285,151 @@ fn connect_settings(window: &MainWindow, settings_window: &SettingsWindow) {
             let _ = settings.hide();
         }
     });
+}
+
+fn connect_format_settings(window: &MainWindow, format_window: &FormatSettingsWindow) {
+    let weak_window = window.as_weak();
+    let weak_format = format_window.as_weak();
+    window.on_open_format_settings(move || {
+        let (Some(window), Some(format_window)) = (weak_window.upgrade(), weak_format.upgrade())
+        else {
+            return;
+        };
+
+        let format_name = match window.get_output_format().as_str() {
+            "JPEG - JPEG / JFIF" => "JPEG",
+            "WebP - WebP" => "WebP",
+            "AVIF - AV1 Image File Format" => "AVIF",
+            _ => "PNG",
+        };
+        format_window.set_format_name(format_name.into());
+        copy_format_settings_to_dialog(&window, &format_window);
+        if let Err(error) = format_window.show() {
+            window
+                .set_result_text(format!("Error: Could not open format settings: {error}").into());
+        }
+    });
+
+    let weak_window = window.as_weak();
+    let weak_format = format_window.as_weak();
+    format_window.on_save_format_settings(move || {
+        let (Some(window), Some(format_window)) = (weak_window.upgrade(), weak_format.upgrade())
+        else {
+            return;
+        };
+        copy_format_settings_from_dialog(&format_window, &window);
+        if let Err(error) = save_window_settings(&window) {
+            window.set_status_text(format!("Could not save settings: {error}").into());
+            return;
+        }
+        window
+            .set_status_text(format!("{} settings saved.", format_window.get_format_name()).into());
+        let _ = format_window.hide();
+    });
+
+    let weak_format = format_window.as_weak();
+    format_window.on_cancel_format_settings(move || {
+        if let Some(format_window) = weak_format.upgrade() {
+            let _ = format_window.hide();
+        }
+    });
+}
+
+fn copy_format_settings_to_dialog(window: &MainWindow, dialog: &FormatSettingsWindow) {
+    dialog.set_png_interlaced(window.get_png_interlaced());
+    dialog.set_png_compression_level(window.get_png_compression_level());
+    dialog.set_png_filter(window.get_png_filter());
+    dialog.set_jpeg_use_estimated_quality(window.get_jpeg_use_estimated_quality());
+    dialog.set_jpeg_quality(window.get_jpeg_quality());
+    dialog.set_jpeg_progressive(window.get_jpeg_progressive());
+    dialog.set_jpeg_optimize_huffman(window.get_jpeg_optimize_huffman());
+    dialog.set_jpeg_dct_method(window.get_jpeg_dct_method());
+    dialog.set_jpeg_subsampling(window.get_jpeg_subsampling());
+    dialog.set_webp_quality(window.get_webp_quality());
+    dialog.set_webp_lossless(window.get_webp_lossless());
+    dialog.set_webp_target_size_enabled(window.get_webp_target_size_enabled());
+    dialog.set_webp_target_size_kb(window.get_webp_target_size_kb());
+    dialog.set_webp_method(window.get_webp_method());
+    dialog.set_webp_filter_strength(window.get_webp_filter_strength());
+    dialog.set_webp_filter_sharpness(window.get_webp_filter_sharpness());
+    dialog.set_webp_use_sharp_yuv(window.get_webp_use_sharp_yuv());
+    dialog.set_avif_quality_enabled(window.get_avif_quality_enabled());
+    dialog.set_avif_quality(window.get_avif_quality());
+    dialog.set_avif_maximum_bytes_enabled(window.get_avif_maximum_bytes_enabled());
+    dialog.set_avif_maximum_bytes(window.get_avif_maximum_bytes());
+    dialog.set_avif_search_step(window.get_avif_search_step());
+    dialog.set_avif_depth(window.get_avif_depth());
+    dialog.set_avif_yuv(window.get_avif_yuv());
+    dialog.set_avif_codec(window.get_avif_codec());
+    dialog.set_avif_speed(window.get_avif_speed());
+    dialog.set_avif_jobs(window.get_avif_jobs());
+    dialog.set_avif_sharp_yuv(window.get_avif_sharp_yuv());
+}
+
+fn copy_format_settings_from_dialog(dialog: &FormatSettingsWindow, window: &MainWindow) {
+    window.set_png_interlaced(dialog.get_png_interlaced());
+    window.set_png_compression_level(dialog.get_png_compression_level());
+    window.set_png_filter(dialog.get_png_filter());
+    window.set_jpeg_use_estimated_quality(dialog.get_jpeg_use_estimated_quality());
+    window.set_jpeg_quality(dialog.get_jpeg_quality());
+    window.set_jpeg_progressive(dialog.get_jpeg_progressive());
+    window.set_jpeg_optimize_huffman(dialog.get_jpeg_optimize_huffman());
+    window.set_jpeg_dct_method(dialog.get_jpeg_dct_method());
+    window.set_jpeg_subsampling(dialog.get_jpeg_subsampling());
+    window.set_webp_quality(dialog.get_webp_quality());
+    window.set_webp_lossless(dialog.get_webp_lossless());
+    window.set_webp_target_size_enabled(dialog.get_webp_target_size_enabled());
+    window.set_webp_target_size_kb(dialog.get_webp_target_size_kb());
+    window.set_webp_method(dialog.get_webp_method());
+    window.set_webp_filter_strength(dialog.get_webp_filter_strength());
+    window.set_webp_filter_sharpness(dialog.get_webp_filter_sharpness());
+    window.set_webp_use_sharp_yuv(dialog.get_webp_use_sharp_yuv());
+    window.set_avif_quality_enabled(dialog.get_avif_quality_enabled());
+    window.set_avif_quality(dialog.get_avif_quality());
+    window.set_avif_maximum_bytes_enabled(dialog.get_avif_maximum_bytes_enabled());
+    window.set_avif_maximum_bytes(dialog.get_avif_maximum_bytes());
+    window.set_avif_search_step(dialog.get_avif_search_step());
+    window.set_avif_depth(dialog.get_avif_depth());
+    window.set_avif_yuv(dialog.get_avif_yuv());
+    window.set_avif_codec(dialog.get_avif_codec());
+    window.set_avif_speed(dialog.get_avif_speed());
+    window.set_avif_jobs(dialog.get_avif_jobs());
+    window.set_avif_sharp_yuv(dialog.get_avif_sharp_yuv());
+}
+
+fn connect_menu(window: &MainWindow, about_window: &AboutWindow) {
+    let weak_window = window.as_weak();
+    window.on_exit_application(move || {
+        if let Some(window) = weak_window.upgrade() {
+            let _ = window.hide();
+        }
+    });
+
+    let weak_window = window.as_weak();
+    let weak_about = about_window.as_weak();
+    window.on_show_about(move || {
+        let (Some(window), Some(about)) = (weak_window.upgrade(), weak_about.upgrade()) else {
+            return;
+        };
+        about.set_version(application_version().into());
+        if let Err(error) = about.show() {
+            window.set_result_text(format!("Error: Could not open About: {error}").into());
+        }
+    });
+
+    let weak_about = about_window.as_weak();
+    about_window.on_close_about(move || {
+        if let Some(about) = weak_about.upgrade() {
+            let _ = about.hide();
+        }
+    });
+}
+
+fn application_version() -> String {
+    serde_json::from_str::<serde_json::Value>(include_str!("../../../../app-version.json"))
+        .ok()
+        .and_then(|value| value.get("version")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "Unknown".into())
 }
 
 fn connect_keep_ratio(window: &MainWindow, selected_files: Rc<RefCell<Vec<PathBuf>>>) {
@@ -421,6 +570,14 @@ enum OutputKind {
     Webp,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OriginalOutputFormat {
+    Png,
+    Jpeg,
+    Webp,
+    Avif,
+}
+
 impl OutputKind {
     fn name(self) -> &'static str {
         match self {
@@ -466,6 +623,152 @@ fn metadata_selection_from_window(window: &MainWindow) -> MetadataSelection {
     }
 }
 
+fn original_output_format(input_path: &Path) -> Result<OriginalOutputFormat, String> {
+    let extension = input_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| {
+            format!(
+                "{}: Same as original requires a supported filename extension.",
+                input_path.display()
+            )
+        })?;
+    match extension.as_str() {
+        "png" => Ok(OriginalOutputFormat::Png),
+        "jpg" | "jpeg" => Ok(OriginalOutputFormat::Jpeg),
+        "webp" => Ok(OriginalOutputFormat::Webp),
+        "avif" => Ok(OriginalOutputFormat::Avif),
+        _ => Err(format!(
+            "{}: Same as original does not support .{} files.",
+            input_path.display(),
+            extension
+        )),
+    }
+}
+
+fn png_settings_from_window(window: &MainWindow) -> Result<PngSettings, String> {
+    let compression_level = u8::try_from(window.get_png_compression_level())
+        .ok()
+        .filter(|level| *level <= 9)
+        .ok_or("PNG compression level must be between 0 and 9.")?;
+    Ok(PngSettings {
+        interlaced: window.get_png_interlaced(),
+        compression_level,
+        filter: png_filter_from_text(&window.get_png_filter())?,
+    })
+}
+
+fn jpeg_settings_from_window(window: &MainWindow) -> Result<JpegSettings, String> {
+    let quality = u16::try_from(window.get_jpeg_quality())
+        .ok()
+        .filter(|quality| (1..=100).contains(quality))
+        .ok_or("JPEG quality must be between 1 and 100.")?;
+    Ok(JpegSettings {
+        quality_mode: if window.get_jpeg_use_estimated_quality() {
+            JpegQualityMode::EstimatedWhenPossible
+        } else {
+            JpegQualityMode::Explicit
+        },
+        quality,
+        progressive: window.get_jpeg_progressive(),
+        optimize_huffman: window.get_jpeg_optimize_huffman(),
+        dct_method: jpeg_dct_from_text(&window.get_jpeg_dct_method())?,
+        subsampling: jpeg_subsampling_from_text(&window.get_jpeg_subsampling())?,
+    })
+}
+
+fn webp_settings_from_window(window: &MainWindow) -> Result<WebpSettings, String> {
+    let quality = u8::try_from(window.get_webp_quality())
+        .ok()
+        .filter(|quality| *quality <= 100)
+        .ok_or("WebP quality must be between 0 and 100.")?;
+    let method = u8::try_from(window.get_webp_method())
+        .ok()
+        .filter(|method| *method <= 6)
+        .ok_or("WebP method must be between 0 and 6.")?;
+    let filter_strength = u8::try_from(window.get_webp_filter_strength())
+        .ok()
+        .filter(|strength| *strength <= 100)
+        .ok_or("WebP filter strength must be between 0 and 100.")?;
+    let filter_sharpness = u8::try_from(window.get_webp_filter_sharpness())
+        .ok()
+        .filter(|sharpness| *sharpness <= 7)
+        .ok_or("WebP filter sharpness must be between 0 and 7.")?;
+    let target_size_bytes = if window.get_webp_target_size_enabled() {
+        let kilobytes = u64::try_from(window.get_webp_target_size_kb())
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or("WebP target size must be positive.")?;
+        Some(
+            kilobytes
+                .checked_mul(1024)
+                .ok_or("WebP target size is too large.")?,
+        )
+    } else {
+        None
+    };
+    Ok(WebpSettings {
+        quality,
+        lossless: window.get_webp_lossless(),
+        target_size_bytes,
+        method,
+        filter_strength,
+        filter_sharpness,
+        use_sharp_yuv: window.get_webp_use_sharp_yuv(),
+    })
+}
+
+fn avif_settings_from_window(
+    window: &MainWindow,
+) -> Result<(AvifSettings, AvifRatePolicy), String> {
+    let quality_enabled = window.get_avif_quality_enabled();
+    let maximum_enabled = window.get_avif_maximum_bytes_enabled();
+    if !quality_enabled && !maximum_enabled {
+        return Err("Enable AVIF color quality, maximum bytes, or both.".into());
+    }
+    let quality = u8::try_from(window.get_avif_quality())
+        .ok()
+        .filter(|quality| *quality <= 100)
+        .ok_or("AVIF color quality must be between 0 and 100.")?;
+    let maximum_bytes = if maximum_enabled {
+        Some(parse_u64(
+            &window.get_avif_maximum_bytes(),
+            "AVIF maximum bytes",
+        )?)
+    } else {
+        None
+    };
+    let search_step = u8::try_from(window.get_avif_search_step())
+        .ok()
+        .filter(|step| *step > 0)
+        .ok_or("AVIF search step must be between 1 and 100.")?;
+    let rate_policy = match (quality_enabled, maximum_bytes) {
+        (true, Some(maximum_bytes)) => AvifRatePolicy::StrictMaximum {
+            starting_quality: quality,
+            search_step,
+            maximum_bytes,
+        },
+        (true, None) => AvifRatePolicy::Quality(quality),
+        (false, Some(maximum_bytes)) => AvifRatePolicy::TargetSize(maximum_bytes),
+        (false, None) => unreachable!(),
+    };
+    Ok((
+        AvifSettings {
+            codec: window.get_avif_codec().to_string(),
+            speed: u8::try_from(window.get_avif_speed())
+                .ok()
+                .filter(|speed| *speed <= 10)
+                .ok_or("AVIF speed must be between 0 and 10.")?,
+            jobs: window.get_avif_jobs().to_string(),
+            depth: parse_u8(&window.get_avif_depth(), "AVIF depth")?,
+            yuv: avif_yuv_from_text(&window.get_avif_yuv())?,
+            sharp_yuv: window.get_avif_sharp_yuv(),
+        },
+        rate_policy,
+    ))
+}
+
 fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<PlannedBatch, String> {
     if files.is_empty() {
         return Err("Select at least one input image.".into());
@@ -503,6 +806,152 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
     let metadata = metadata_selection_from_window(window);
 
     match window.get_output_format().as_str() {
+        "Same as original" => {
+            for (offset, input_path) in files.iter().enumerate() {
+                let source = image_dimensions(input_path)?;
+                match original_output_format(input_path)? {
+                    OriginalOutputFormat::Png => {
+                        let settings = PngPlanSettings {
+                            magick_path: &magick_path,
+                            output_directory: &output_directory,
+                            filename_template: filename_template.as_str(),
+                            collision_policy,
+                            target_size: target,
+                            divisible_by,
+                            aspect_handling: aspect,
+                            resize_condition: condition,
+                            resize_filter: resize_filter.as_str(),
+                            background_color: background_color.as_str(),
+                            remove_alpha: window.get_remove_alpha(),
+                            png: png_settings_from_window(window)?,
+                            metadata,
+                        };
+                        collect_plan(
+                            input_path,
+                            build_png_plan(
+                                input_path,
+                                source,
+                                offset + 1,
+                                &settings,
+                                &mut reserved_paths,
+                            ),
+                            &mut jobs,
+                            &mut skipped,
+                            metadata,
+                            OutputKind::Png,
+                        )?;
+                    }
+                    OriginalOutputFormat::Jpeg => {
+                        let settings = JpegPlanSettings {
+                            magick_path: &magick_path,
+                            output_directory: &output_directory,
+                            filename_template: filename_template.as_str(),
+                            collision_policy,
+                            target_size: target,
+                            divisible_by,
+                            aspect_handling: aspect,
+                            resize_condition: condition,
+                            resize_filter: resize_filter.as_str(),
+                            background_color: background_color.as_str(),
+                            remove_alpha: window.get_remove_alpha(),
+                            jpeg: jpeg_settings_from_window(window)?,
+                            metadata,
+                        };
+                        collect_plan(
+                            input_path,
+                            build_jpeg_plan(
+                                input_path,
+                                source,
+                                offset + 1,
+                                &settings,
+                                &mut reserved_paths,
+                            ),
+                            &mut jobs,
+                            &mut skipped,
+                            metadata,
+                            OutputKind::Jpeg,
+                        )?;
+                    }
+                    OriginalOutputFormat::Webp => {
+                        let settings = WebpPlanSettings {
+                            magick_path: &magick_path,
+                            output_directory: &output_directory,
+                            filename_template: filename_template.as_str(),
+                            collision_policy,
+                            target_size: target,
+                            divisible_by,
+                            aspect_handling: aspect,
+                            resize_condition: condition,
+                            resize_filter: resize_filter.as_str(),
+                            background_color: background_color.as_str(),
+                            remove_alpha: window.get_remove_alpha(),
+                            webp: webp_settings_from_window(window)?,
+                            metadata,
+                        };
+                        collect_plan(
+                            input_path,
+                            build_webp_plan(
+                                input_path,
+                                source,
+                                offset + 1,
+                                &settings,
+                                &mut reserved_paths,
+                            ),
+                            &mut jobs,
+                            &mut skipped,
+                            metadata,
+                            OutputKind::Webp,
+                        )?;
+                    }
+                    OriginalOutputFormat::Avif => {
+                        let avifenc_path = PathBuf::from(window.get_avifenc_path().as_str().trim());
+                        validate_tool_path(&avifenc_path, "avifenc")?;
+                        if !verification_tools
+                            .iter()
+                            .any(|(name, _)| *name == "avifenc")
+                        {
+                            verification_tools.push(("avifenc", avifenc_path.clone()));
+                        }
+                        let (settings, rate_policy) = avif_settings_from_window(window)?;
+                        let plan_settings = AvifPlanSettings {
+                            output_directory: &output_directory,
+                            filename_template: filename_template.as_str(),
+                            collision_policy,
+                            target_size: target,
+                            divisible_by,
+                            aspect_handling: aspect,
+                            resize_condition: condition,
+                        };
+                        match build_avif_plan(
+                            input_path,
+                            source,
+                            offset + 1,
+                            &plan_settings,
+                            &mut reserved_paths,
+                        )
+                        .map_err(|error| format!("{}: {error}", input_path.display()))?
+                        {
+                            Some(plan) => {
+                                reject_in_place_output(input_path, &plan.output_path)?;
+                                jobs.push(PlannedJob::Avif(AvifConversionPlan {
+                                    plan,
+                                    magick_path: magick_path.clone(),
+                                    avifenc_path,
+                                    settings,
+                                    rate_policy,
+                                    aspect_handling: aspect,
+                                    resize_filter: resize_filter.to_string(),
+                                    background_color: background_color.to_string(),
+                                    remove_alpha: window.get_remove_alpha(),
+                                    metadata,
+                                }));
+                            }
+                            None => skipped.push(input_path.clone()),
+                        }
+                    }
+                }
+            }
+        }
         "PNG - Portable Network Graphics" => {
             let compression_level = u8::try_from(window.get_png_compression_level())
                 .ok()
@@ -731,18 +1180,21 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                 )
                 .map_err(|error| format!("{}: {error}", input_path.display()))?
                 {
-                    Some(plan) => jobs.push(PlannedJob::Avif(AvifConversionPlan {
-                        plan,
-                        magick_path: magick_path.clone(),
-                        avifenc_path: avifenc_path.clone(),
-                        settings: avif_settings.clone(),
-                        rate_policy,
-                        aspect_handling: aspect,
-                        resize_filter: resize_filter.to_string(),
-                        background_color: background_color.to_string(),
-                        remove_alpha: window.get_remove_alpha(),
-                        metadata,
-                    })),
+                    Some(plan) => {
+                        reject_in_place_output(input_path, &plan.output_path)?;
+                        jobs.push(PlannedJob::Avif(AvifConversionPlan {
+                            plan,
+                            magick_path: magick_path.clone(),
+                            avifenc_path: avifenc_path.clone(),
+                            settings: avif_settings.clone(),
+                            rate_policy,
+                            aspect_handling: aspect,
+                            resize_filter: resize_filter.to_string(),
+                            background_color: background_color.to_string(),
+                            remove_alpha: window.get_remove_alpha(),
+                            metadata,
+                        }));
+                    }
                     None => skipped.push(input_path.clone()),
                 }
             }
@@ -766,14 +1218,49 @@ fn collect_plan(
     output_kind: OutputKind,
 ) -> Result<(), String> {
     match result.map_err(|error| format!("{}: {error}", input_path.display()))? {
-        Some(plan) => jobs.push(PlannedJob::Direct(DirectConversionPlan {
-            plan,
-            metadata,
-            output_kind,
-        })),
+        Some(plan) => {
+            reject_in_place_output(input_path, &plan.output_path)?;
+            jobs.push(PlannedJob::Direct(DirectConversionPlan {
+                plan,
+                metadata,
+                output_kind,
+            }));
+        }
         None => skipped.push(input_path.to_path_buf()),
     }
     Ok(())
+}
+
+fn reject_in_place_output(input_path: &Path, output_path: &Path) -> Result<(), String> {
+    let input = comparable_path(input_path);
+    let output = comparable_path(output_path);
+    #[cfg(windows)]
+    let same = input
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&output.to_string_lossy());
+    #[cfg(not(windows))]
+    let same = input == output;
+    if same {
+        return Err(format!(
+            "{}: the output path is the source file. Choose Add number, another filename template, or another output folder.",
+            input_path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn comparable_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| {
+        let Some(parent) = path.parent() else {
+            return path.to_path_buf();
+        };
+        let Some(filename) = path.file_name() else {
+            return path.to_path_buf();
+        };
+        fs::canonicalize(parent)
+            .map(|parent| parent.join(filename))
+            .unwrap_or_else(|_| path.to_path_buf())
+    })
 }
 
 fn format_batch_preview(batch: &PlannedBatch) -> String {
@@ -1695,4 +2182,42 @@ fn parse_f64(value: &str, name: &str) -> Result<f64, String> {
         .parse()
         .map_err(|_| format!("{name} must be a positive number."))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_as_original_dispatches_supported_extensions_case_insensitively() {
+        let cases = [
+            ("image.PNG", OriginalOutputFormat::Png),
+            ("image.jpg", OriginalOutputFormat::Jpeg),
+            ("image.JPEG", OriginalOutputFormat::Jpeg),
+            ("image.webp", OriginalOutputFormat::Webp),
+            ("image.AVIF", OriginalOutputFormat::Avif),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(original_output_format(Path::new(path)), Ok(expected));
+        }
+        assert!(original_output_format(Path::new("image.gif")).is_err());
+        assert!(original_output_format(Path::new("image-without-extension")).is_err());
+    }
+
+    #[test]
+    fn source_file_cannot_be_used_as_its_own_output() {
+        let input = std::env::current_exe().unwrap();
+        assert!(reject_in_place_output(&input, &input).is_err());
+        assert!(
+            reject_in_place_output(&input, &input.with_file_name("different-output.png")).is_ok()
+        );
+    }
+
+    #[test]
+    fn application_version_comes_from_the_shared_version_file() {
+        let version = application_version();
+        assert!(!version.is_empty());
+        assert_ne!(version, "Unknown");
+    }
+}
+
 mod settings;
