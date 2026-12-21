@@ -76,6 +76,14 @@ export component MainWindow inherits Window {
     in-out property <bool> jpeg-optimize-huffman: true;
     in-out property <string> jpeg-dct-method: "Default";
     in-out property <string> jpeg-subsampling: "Automatic";
+    in-out property <int> webp-quality: 75;
+    in-out property <bool> webp-lossless: false;
+    in-out property <bool> webp-target-size-enabled: false;
+    in-out property <int> webp-target-size-kb: 100;
+    in-out property <int> webp-method: 4;
+    in-out property <int> webp-filter-strength: 60;
+    in-out property <int> webp-filter-sharpness: 0;
+    in-out property <bool> webp-use-sharp-yuv: false;
     in-out property <bool> avif-quality-enabled: true;
     in-out property <int> avif-quality: 60;
     in-out property <bool> avif-maximum-bytes-enabled: false;
@@ -130,7 +138,7 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         Text { text: "Format"; width: 120px; vertical-alignment: center; }
                         ComboBox {
-                            model: ["PNG - Portable Network Graphics", "JPEG - JPEG / JFIF", "AVIF - AV1 Image File Format"];
+                            model: ["PNG - Portable Network Graphics", "JPEG - JPEG / JFIF", "WebP - WebP", "AVIF - AV1 Image File Format"];
                             current-value <=> root.output-format;
                         }
                         Button { text: "Settings..."; clicked => { root.open-settings(); } }
@@ -307,6 +315,44 @@ export component MainWindow inherits Window {
                             model: ["Automatic", "4:4:4", "4:2:2", "4:2:0"];
                             current-value <=> root.jpeg-subsampling;
                         }
+                    }
+                }
+            }
+
+            if root.output-format == "WebP - WebP": GroupBox {
+                title: "WebP settings";
+                enabled: !root.converting;
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        Text { text: "Quality"; width: 160px; vertical-alignment: center; }
+                        SpinBox { minimum: 0; maximum: 100; value <=> root.webp-quality; }
+                    }
+                    CheckBox { text: "Lossless"; checked <=> root.webp-lossless; }
+                    HorizontalLayout {
+                        CheckBox { text: "Target size (kB)"; width: 160px; checked <=> root.webp-target-size-enabled; }
+                        SpinBox {
+                            minimum: 1;
+                            maximum: 2000000;
+                            value <=> root.webp-target-size-kb;
+                            enabled: root.webp-target-size-enabled;
+                        }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Compression method"; width: 160px; vertical-alignment: center; }
+                        SpinBox { minimum: 0; maximum: 6; value <=> root.webp-method; }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Filter strength"; width: 160px; vertical-alignment: center; }
+                        SpinBox { minimum: 0; maximum: 100; value <=> root.webp-filter-strength; }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Filter sharpness"; width: 160px; vertical-alignment: center; }
+                        SpinBox { minimum: 0; maximum: 7; value <=> root.webp-filter-sharpness; }
+                    }
+                    CheckBox {
+                        text: "Use sharp RGB to YUV conversion";
+                        checked <=> root.webp-use-sharp-yuv;
                     }
                 }
             }

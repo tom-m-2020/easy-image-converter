@@ -5,6 +5,7 @@ mod metadata;
 mod plan;
 mod png;
 mod resize;
+mod webp;
 
 pub use avif::{
     AvifCommandError, AvifIntermediateOptions, AvifMetadataFiles, AvifQualitySearch,
@@ -21,10 +22,12 @@ pub use metadata::{
 };
 pub use plan::{
     AvifPlan, AvifPlanSettings, CollisionPolicy, ConversionPlan, JpegPlanSettings, PlanError,
-    PngPlanSettings, build_avif_plan, build_jpeg_plan, build_png_plan, format_command,
+    PngPlanSettings, WebpPlanSettings, build_avif_plan, build_jpeg_plan, build_png_plan,
+    build_webp_plan, format_command,
 };
 pub use png::{PngCommandError, PngCommandOptions, PngFilter, PngSettings, build_png_command};
 pub use resize::{
     AspectHandling, Dimensions, ResizeCondition, ResizeError, TargetSize, build_resize_arguments,
     calculate_resize_plan, should_resize,
 };
+pub use webp::{WebpCommandError, WebpCommandOptions, WebpSettings, build_webp_command};

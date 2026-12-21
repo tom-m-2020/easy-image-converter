@@ -15,9 +15,9 @@ use converter_core::{
     AvifQualitySearch, AvifRateControl, AvifSettings, AvifYuv, CollisionPolicy, ConversionPlan,
     Dimensions, JpegDctMethod, JpegPlanSettings, JpegQualityMode, JpegSettings, JpegSubsampling,
     MetadataSelection, PngFilter, PngPlanSettings, PngSettings, QualitySearchDecision,
-    ResizeCondition, TargetSize, ToolCommand, build_avif_command, build_avif_intermediate_command,
-    build_avif_plan, build_jpeg_plan, build_png_plan, calculate_resize_plan, format_command,
-    preserve_selected_png_text,
+    ResizeCondition, TargetSize, ToolCommand, WebpPlanSettings, WebpSettings, build_avif_command,
+    build_avif_intermediate_command, build_avif_plan, build_jpeg_plan, build_png_plan,
+    build_webp_plan, calculate_resize_plan, format_command, preserve_selected_png_text,
 };
 use slint::ComponentHandle;
 
@@ -95,6 +95,14 @@ fn apply_settings(window: &MainWindow, settings: &AppSettings) {
     window.set_jpeg_optimize_huffman(settings.jpeg_optimize_huffman);
     window.set_jpeg_dct_method(settings.jpeg_dct_method.clone().into());
     window.set_jpeg_subsampling(settings.jpeg_subsampling.clone().into());
+    window.set_webp_quality(i32::from(settings.webp_quality));
+    window.set_webp_lossless(settings.webp_lossless);
+    window.set_webp_target_size_enabled(settings.webp_target_size_enabled);
+    window.set_webp_target_size_kb(i32::try_from(settings.webp_target_size_kb).unwrap_or(i32::MAX));
+    window.set_webp_method(i32::from(settings.webp_method));
+    window.set_webp_filter_strength(i32::from(settings.webp_filter_strength));
+    window.set_webp_filter_sharpness(i32::from(settings.webp_filter_sharpness));
+    window.set_webp_use_sharp_yuv(settings.webp_use_sharp_yuv);
     window.set_avif_quality_enabled(settings.avif_quality_enabled);
     window.set_avif_quality(i32::from(settings.avif_quality));
     window.set_avif_maximum_bytes_enabled(settings.avif_maximum_bytes_enabled);
@@ -113,6 +121,16 @@ fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
         .map_err(|_| "PNG compression level must be between 0 and 9.")?;
     let jpeg_quality = u8::try_from(window.get_jpeg_quality())
         .map_err(|_| "JPEG quality must be between 1 and 100.")?;
+    let webp_quality = u8::try_from(window.get_webp_quality())
+        .map_err(|_| "WebP quality must be between 0 and 100.")?;
+    let webp_target_size_kb = u32::try_from(window.get_webp_target_size_kb())
+        .map_err(|_| "WebP target size must be positive.")?;
+    let webp_method = u8::try_from(window.get_webp_method())
+        .map_err(|_| "WebP method must be between 0 and 6.")?;
+    let webp_filter_strength = u8::try_from(window.get_webp_filter_strength())
+        .map_err(|_| "WebP filter strength must be between 0 and 100.")?;
+    let webp_filter_sharpness = u8::try_from(window.get_webp_filter_sharpness())
+        .map_err(|_| "WebP filter sharpness must be between 0 and 7.")?;
     let avif_quality = u8::try_from(window.get_avif_quality())
         .map_err(|_| "AVIF color quality must be between 0 and 100.")?;
     let avif_search_step = u8::try_from(window.get_avif_search_step())
@@ -155,6 +173,14 @@ fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
         jpeg_optimize_huffman: window.get_jpeg_optimize_huffman(),
         jpeg_dct_method: window.get_jpeg_dct_method().to_string(),
         jpeg_subsampling: window.get_jpeg_subsampling().to_string(),
+        webp_quality,
+        webp_lossless: window.get_webp_lossless(),
+        webp_target_size_enabled: window.get_webp_target_size_enabled(),
+        webp_target_size_kb,
+        webp_method,
+        webp_filter_strength,
+        webp_filter_sharpness,
+        webp_use_sharp_yuv: window.get_webp_use_sharp_yuv(),
         avif_quality_enabled: window.get_avif_quality_enabled(),
         avif_quality,
         avif_maximum_bytes_enabled: window.get_avif_maximum_bytes_enabled(),
@@ -392,6 +418,7 @@ struct DirectConversionPlan {
 enum OutputKind {
     Png,
     Jpeg,
+    Webp,
 }
 
 impl OutputKind {
@@ -399,6 +426,7 @@ impl OutputKind {
         match self {
             Self::Png => "PNG",
             Self::Jpeg => "JPEG",
+            Self::Webp => "WebP",
         }
     }
 }
@@ -563,6 +591,77 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                     &mut skipped,
                     metadata,
                     OutputKind::Jpeg,
+                )?;
+            }
+        }
+        "WebP - WebP" => {
+            let quality = u8::try_from(window.get_webp_quality())
+                .ok()
+                .filter(|quality| *quality <= 100)
+                .ok_or("WebP quality must be between 0 and 100.")?;
+            let method = u8::try_from(window.get_webp_method())
+                .ok()
+                .filter(|method| *method <= 6)
+                .ok_or("WebP method must be between 0 and 6.")?;
+            let filter_strength = u8::try_from(window.get_webp_filter_strength())
+                .ok()
+                .filter(|strength| *strength <= 100)
+                .ok_or("WebP filter strength must be between 0 and 100.")?;
+            let filter_sharpness = u8::try_from(window.get_webp_filter_sharpness())
+                .ok()
+                .filter(|sharpness| *sharpness <= 7)
+                .ok_or("WebP filter sharpness must be between 0 and 7.")?;
+            let target_size_bytes = if window.get_webp_target_size_enabled() {
+                let kilobytes = u64::try_from(window.get_webp_target_size_kb())
+                    .ok()
+                    .filter(|value| *value > 0)
+                    .ok_or("WebP target size must be positive.")?;
+                Some(
+                    kilobytes
+                        .checked_mul(1024)
+                        .ok_or("WebP target size is too large.")?,
+                )
+            } else {
+                None
+            };
+            let settings = WebpPlanSettings {
+                magick_path: &magick_path,
+                output_directory: &output_directory,
+                filename_template: filename_template.as_str(),
+                collision_policy,
+                target_size: target,
+                divisible_by,
+                aspect_handling: aspect,
+                resize_condition: condition,
+                resize_filter: resize_filter.as_str(),
+                background_color: background_color.as_str(),
+                remove_alpha: window.get_remove_alpha(),
+                webp: WebpSettings {
+                    quality,
+                    lossless: window.get_webp_lossless(),
+                    target_size_bytes,
+                    method,
+                    filter_strength,
+                    filter_sharpness,
+                    use_sharp_yuv: window.get_webp_use_sharp_yuv(),
+                },
+                metadata,
+            };
+            for (offset, input_path) in files.iter().enumerate() {
+                let source = image_dimensions(input_path)?;
+                collect_plan(
+                    input_path,
+                    build_webp_plan(
+                        input_path,
+                        source,
+                        offset + 1,
+                        &settings,
+                        &mut reserved_paths,
+                    ),
+                    &mut jobs,
+                    &mut skipped,
+                    metadata,
+                    OutputKind::Webp,
                 )?;
             }
         }
