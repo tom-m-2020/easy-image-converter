@@ -611,7 +611,6 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                 depth: parse_u8(&window.get_avif_depth(), "AVIF depth")?,
                 yuv: avif_yuv_from_text(&window.get_avif_yuv())?,
                 sharp_yuv: window.get_avif_sharp_yuv(),
-                ignore_alpha: window.get_remove_alpha(),
             };
             let settings = AvifPlanSettings {
                 output_directory: &output_directory,
@@ -1384,7 +1383,10 @@ fn run_tool_command(
     if status.success() {
         Ok(())
     } else {
-        Err(format!("ImageMagick exited with {status}."))
+        Err(format!(
+            "{} exited with {status}.",
+            command.program.display()
+        ))
     }
 }
 

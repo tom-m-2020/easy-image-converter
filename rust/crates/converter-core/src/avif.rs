@@ -32,7 +32,6 @@ pub struct AvifSettings {
     pub depth: u8,
     pub yuv: AvifYuv,
     pub sharp_yuv: bool,
-    pub ignore_alpha: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,9 +122,6 @@ pub fn build_avif_command(
     .collect::<Vec<_>>();
     if settings.sharp_yuv && settings.yuv == AvifYuv::Yuv420 {
         arguments.push("--sharpyuv".into());
-    }
-    if settings.ignore_alpha {
-        arguments.push("--ignore-alpha".into());
     }
     arguments.extend(os_strings([
         "--ignore-icc",

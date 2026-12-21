@@ -16,7 +16,6 @@ fn settings() -> AvifSettings {
         depth: 10,
         yuv: AvifYuv::Yuv420,
         sharp_yuv: true,
-        ignore_alpha: true,
     }
 }
 
@@ -46,7 +45,7 @@ fn quality_command_contains_requested_encoder_options() {
     assert!(contains_pair(&command.arguments, "--qcolor", "60"));
     assert!(command.arguments.contains(&OsString::from("--sharpyuv")));
     assert!(
-        command
+        !command
             .arguments
             .contains(&OsString::from("--ignore-alpha"))
     );
