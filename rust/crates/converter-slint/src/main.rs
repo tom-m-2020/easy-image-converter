@@ -28,6 +28,19 @@ slint::include_modules!();
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn main() -> Result<(), slint::PlatformError> {
+    let arguments = std::env::args().collect::<Vec<_>>();
+    if arguments
+        .iter()
+        .any(|argument| argument == "--package-smoke-test")
+    {
+        run_package_smoke_test(
+            arguments
+                .iter()
+                .any(|argument| argument == "--require-tools"),
+        );
+        return Ok(());
+    }
+
     let window = MainWindow::new()?;
     let settings_window = SettingsWindow::new()?;
     let format_settings_window = FormatSettingsWindow::new()?;
@@ -36,10 +49,17 @@ fn main() -> Result<(), slint::PlatformError> {
     let cancellation = Arc::new(AtomicBool::new(false));
 
     match settings::settings_path().and_then(|path| settings::load(&path)) {
-        Ok(settings) => apply_settings(&window, &settings),
+        Ok(mut settings) => {
+            let missing_tools = discover_tool_paths(&mut settings);
+            apply_settings(&window, &settings);
+            show_missing_tool_message(&window, &missing_tools);
+        }
         Err(error) => {
-            apply_settings(&window, &AppSettings::default());
+            let mut settings = AppSettings::default();
+            let missing_tools = discover_tool_paths(&mut settings);
+            apply_settings(&window, &settings);
             window.set_status_text(format!("Settings were not loaded: {error}").into());
+            show_missing_tool_message(&window, &missing_tools);
         }
     }
 
@@ -57,6 +77,69 @@ fn main() -> Result<(), slint::PlatformError> {
         eprintln!("Could not save settings: {error}");
     }
     result
+}
+
+fn application_directory() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+}
+
+fn discover_tool_paths(settings: &mut AppSettings) -> Vec<&'static str> {
+    let application_directory = application_directory().unwrap_or_default();
+    let mut missing = Vec::new();
+
+    match tool_discovery::resolve(
+        &application_directory,
+        tool_discovery::MAGICK_BUNDLED_PATH,
+        &settings.magick_path,
+        "magick.exe",
+    ) {
+        Some(path) => settings.magick_path = path.to_string_lossy().into_owned(),
+        None => missing.push("ImageMagick (magick.exe), required for all conversions"),
+    }
+
+    match tool_discovery::resolve(
+        &application_directory,
+        tool_discovery::AVIFENC_BUNDLED_PATH,
+        &settings.avifenc_path,
+        "avifenc.exe",
+    ) {
+        Some(path) => settings.avifenc_path = path.to_string_lossy().into_owned(),
+        None => missing.push("libavif (avifenc.exe), required for AVIF output"),
+    }
+
+    missing
+}
+
+fn show_missing_tool_message(window: &MainWindow, missing_tools: &[&str]) {
+    if missing_tools.is_empty() {
+        return;
+    }
+    let message = format!(
+        "Missing external tools:\n- {}\n\nSearched the bundled tools directory, saved paths, and system PATH. Configure missing tools under Tools > Settings.",
+        missing_tools.join("\n- ")
+    );
+    window.set_status_text("External tool setup is required.".into());
+    window.set_result_text(message.into());
+}
+
+fn run_package_smoke_test(require_tools: bool) {
+    let mut settings = AppSettings::default();
+    let missing_tools = discover_tool_paths(&mut settings);
+    println!("Easy Image Converter {}", application_version());
+    println!(
+        "Executable directory: {}",
+        application_directory().unwrap_or_default().display()
+    );
+    println!("ImageMagick: {}", settings.magick_path);
+    println!("avifenc: {}", settings.avifenc_path);
+    if !missing_tools.is_empty() {
+        println!("Optional dependency check: {}", missing_tools.join("; "));
+        if require_tools {
+            std::process::exit(2);
+        }
+    }
 }
 
 fn apply_settings(window: &MainWindow, settings: &AppSettings) {
@@ -2221,3 +2304,4 @@ mod tests {
 }
 
 mod settings;
+mod tool_discovery;

@@ -71,6 +71,35 @@ WebP likewise preserves selected ICC, EXIF, and XMP payloads. Selected parameter
 
 No PowerShell modules or other packages are required.
 
+## Rust portable package
+
+The Rust application resolves external tools in this order:
+
+1. `tools\imagemagick\magick.exe` or `tools\libavif\avifenc.exe` beside the packaged application.
+2. The executable path saved under **Tools > Settings**.
+3. `magick.exe` or `avifenc.exe` on the system `PATH`.
+
+If a tool is unavailable, the first window explains what is missing, what feature requires it, and where to configure it. ImageMagick is required for every conversion; `avifenc` is required only for AVIF output.
+
+Build and test an unbundled portable directory with:
+
+```powershell
+cd .\rust
+.\build-portable.ps1
+```
+
+The script reads the package version from `app-version.json`, runs formatting checks, tests, Clippy, and a release build, then creates `rust\dist\EasyImageConverter-<version>-windows-x64`. It copies the release executable, README, and version document and runs the packaged executable from a temporary directory outside the repository.
+
+To include complete tool distributions, use:
+
+```powershell
+.\build-portable.ps1 -BundleTools `
+    -MagickDirectory C:\path\to\ImageMagick `
+    -AvifEncDirectory C:\path\to\libavif
+```
+
+When explicit directories are omitted, the script tries the saved Rust and legacy PowerShell settings. The directory must contain its executable at the top level. A WindowsApps ImageMagick alias is rejected because it is not a self-contained portable distribution. Bundling copies each complete directory so adjacent DLLs, configuration, and codec modules are retained.
+
 ## Tests
 
 Run the dependency-free core tests with:
