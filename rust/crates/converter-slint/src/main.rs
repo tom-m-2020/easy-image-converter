@@ -1,11 +1,18 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use converter_core::{
-    AspectHandling, CollisionPolicy, Dimensions, PngFilter, PngPlanSettings, PngSettings,
-    ResizeCondition, TargetSize, build_png_plan, calculate_resize_plan, format_command,
+    AspectHandling, CollisionPolicy, ConversionPlan, Dimensions, PngFilter, PngPlanSettings,
+    PngSettings, ResizeCondition, TargetSize, ToolCommand, build_png_plan, calculate_resize_plan,
+    format_command,
 };
 use slint::ComponentHandle;
 
@@ -15,12 +22,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
     let settings_window = SettingsWindow::new()?;
     let selected_files = Rc::new(RefCell::new(Vec::<PathBuf>::new()));
+    let cancellation = Arc::new(AtomicBool::new(false));
 
     connect_file_picker(&window, Rc::clone(&selected_files));
     connect_output_folder_picker(&window);
     connect_settings(&window, &settings_window);
     connect_keep_ratio(&window, Rc::clone(&selected_files));
-    connect_preview(&window, selected_files);
+    connect_preview(&window, Rc::clone(&selected_files));
+    connect_conversion(&window, selected_files, cancellation);
 
     window.run()
 }
@@ -188,7 +197,8 @@ fn connect_preview(window: &MainWindow, selected_files: Rc<RefCell<Vec<PathBuf>>
             return;
         };
 
-        let result = preview_from_window(&window, &selected_files.borrow());
+        let result = build_batch_from_window(&window, &selected_files.borrow())
+            .map(|batch| format_batch_preview(&batch));
         window.set_result_text(match result {
             Ok(message) => message.into(),
             Err(message) => format!("Error: {message}").into(),
@@ -196,7 +206,12 @@ fn connect_preview(window: &MainWindow, selected_files: Rc<RefCell<Vec<PathBuf>>
     });
 }
 
-fn preview_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<String, String> {
+struct PlannedBatch {
+    plans: Vec<ConversionPlan>,
+    skipped: Vec<PathBuf>,
+}
+
+fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<PlannedBatch, String> {
     if files.is_empty() {
         return Err("Select at least one input image.".into());
     }
@@ -238,7 +253,8 @@ fn preview_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<String,
         },
     };
     let mut reserved_paths = HashSet::new();
-    let mut preview = Vec::new();
+    let mut plans = Vec::new();
+    let mut skipped = Vec::new();
 
     for (offset, input_path) in files.iter().enumerate() {
         let source = image_dimensions(input_path)?;
@@ -251,24 +267,268 @@ fn preview_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<String,
         )
         .map_err(|error| format!("{}: {error}", input_path.display()))?
         {
-            Some(plan) => preview.push(format!(
-                "[{}] {} -> {} ({} x {})\n{}",
+            Some(plan) => plans.push(plan),
+            None => skipped.push(input_path.clone()),
+        }
+    }
+
+    Ok(PlannedBatch { plans, skipped })
+}
+
+fn format_batch_preview(batch: &PlannedBatch) -> String {
+    let mut preview = Vec::new();
+    for (offset, plan) in batch.plans.iter().enumerate() {
+        preview.push(format!(
+            "[{}] {} -> {} ({} x {})\n{}",
+            offset + 1,
+            plan.input_path.display(),
+            plan.output_path.display(),
+            plan.dimensions.width,
+            plan.dimensions.height,
+            format_command(&plan.command)
+        ));
+    }
+    for input_path in &batch.skipped {
+        preview.push(format!(
+            "Skipped existing output for {}",
+            input_path.display()
+        ));
+    }
+    preview.join("\n\n")
+}
+
+fn connect_conversion(
+    window: &MainWindow,
+    selected_files: Rc<RefCell<Vec<PathBuf>>>,
+    cancellation: Arc<AtomicBool>,
+) {
+    let cancel_flag = Arc::clone(&cancellation);
+    window.on_cancel_conversion(move || {
+        cancel_flag.store(true, Ordering::Relaxed);
+    });
+
+    let weak_window = window.as_weak();
+    window.on_start_conversion(move || {
+        let Some(window) = weak_window.upgrade() else {
+            return;
+        };
+        let batch = match build_batch_from_window(&window, &selected_files.borrow()) {
+            Ok(batch) => batch,
+            Err(error) => {
+                window.set_result_text(format!("Error: {error}").into());
+                window.set_status_text("Could not start conversion.".into());
+                return;
+            }
+        };
+        if batch.plans.is_empty() {
+            window.set_result_text(format_batch_preview(&batch).into());
+            window.set_status_text("Nothing to convert.".into());
+            return;
+        }
+
+        cancellation.store(false, Ordering::Relaxed);
+        window.set_converting(true);
+        window.set_status_text("Verifying ImageMagick...".into());
+        window.set_result_text("".into());
+
+        let worker_window = window.as_weak();
+        let worker_cancellation = Arc::clone(&cancellation);
+        thread::spawn(move || execute_batch(batch, worker_cancellation, worker_window));
+    });
+}
+
+fn execute_batch(
+    batch: PlannedBatch,
+    cancellation: Arc<AtomicBool>,
+    window: slint::Weak<MainWindow>,
+) {
+    let skipped = batch.skipped.len();
+    let Some(first_plan) = batch.plans.first() else {
+        finish_conversion(&window, 0, skipped, 0, false);
+        return;
+    };
+
+    post_log(
+        &window,
+        format!("{} -version", first_plan.command.program.display()),
+    );
+    match Command::new(&first_plan.command.program)
+        .arg("-version")
+        .output()
+    {
+        Ok(output) if output.status.success() => {
+            post_bytes(&window, &output.stdout);
+            post_bytes(&window, &output.stderr);
+        }
+        Ok(output) => {
+            post_bytes(&window, &output.stdout);
+            post_bytes(&window, &output.stderr);
+            post_log(
+                &window,
+                format!("ImageMagick verification failed with {}.", output.status),
+            );
+            finish_conversion(&window, 0, skipped, batch.plans.len(), false);
+            return;
+        }
+        Err(error) => {
+            post_log(&window, format!("Could not start ImageMagick: {error}"));
+            finish_conversion(&window, 0, skipped, batch.plans.len(), false);
+            return;
+        }
+    }
+
+    let total = batch.plans.len();
+    let mut converted = 0;
+    let mut failed = 0;
+    for (offset, plan) in batch.plans.into_iter().enumerate() {
+        if cancellation.load(Ordering::Relaxed) {
+            finish_conversion(&window, converted, skipped, failed, true);
+            return;
+        }
+        post_status(&window, format!("Converting {} of {total}...", offset + 1));
+        post_log(
+            &window,
+            format!(
+                "\n[{}] {} -> {} ({} x {})",
                 offset + 1,
                 plan.input_path.display(),
                 plan.output_path.display(),
                 plan.dimensions.width,
-                plan.dimensions.height,
-                format_command(&plan.command)
-            )),
-            None => preview.push(format!(
-                "[{}] Skipped existing output for {}",
-                offset + 1,
-                input_path.display()
-            )),
+                plan.dimensions.height
+            ),
+        );
+        post_log(&window, format_command(&plan.command));
+        match run_tool_command(&plan.command, &cancellation, &window) {
+            Ok(()) => {
+                converted += 1;
+                post_log(
+                    &window,
+                    format!("Wrote PNG: {}", plan.output_path.display()),
+                );
+            }
+            Err(error) if cancellation.load(Ordering::Relaxed) => {
+                post_log(&window, error);
+                finish_conversion(&window, converted, skipped, failed, true);
+                return;
+            }
+            Err(error) => {
+                failed += 1;
+                post_log(&window, format!("Conversion failed: {error}"));
+            }
         }
     }
 
-    Ok(preview.join("\n\n"))
+    finish_conversion(&window, converted, skipped, failed, false);
+}
+
+fn run_tool_command(
+    command: &ToolCommand,
+    cancellation: &AtomicBool,
+    window: &slint::Weak<MainWindow>,
+) -> Result<(), String> {
+    let mut child = Command::new(&command.program)
+        .args(&command.arguments)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let (sender, receiver) = mpsc::channel();
+    let stdout_thread = child
+        .stdout
+        .take()
+        .map(|stdout| spawn_log_reader(stdout, sender.clone()));
+    let stderr_thread = child
+        .stderr
+        .take()
+        .map(|stderr| spawn_log_reader(stderr, sender.clone()));
+    drop(sender);
+
+    let status = loop {
+        while let Ok(line) = receiver.try_recv() {
+            post_log(window, line);
+        }
+        if cancellation.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            join_reader(stdout_thread);
+            join_reader(stderr_thread);
+            return Err("Conversion cancelled.".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(40)),
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+
+    join_reader(stdout_thread);
+    join_reader(stderr_thread);
+    while let Ok(line) = receiver.try_recv() {
+        post_log(window, line);
+    }
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("ImageMagick exited with {status}."))
+    }
+}
+
+fn spawn_log_reader(
+    stream: impl Read + Send + 'static,
+    sender: mpsc::Sender<String>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            let _ = sender.send(line);
+        }
+    })
+}
+
+fn join_reader(reader: Option<thread::JoinHandle<()>>) {
+    if let Some(reader) = reader {
+        let _ = reader.join();
+    }
+}
+
+fn post_bytes(window: &slint::Weak<MainWindow>, bytes: &[u8]) {
+    let text = String::from_utf8_lossy(bytes);
+    for line in text.lines() {
+        post_log(window, line.to_owned());
+    }
+}
+
+fn post_log(window: &slint::Weak<MainWindow>, message: String) {
+    let _ = window.upgrade_in_event_loop(move |window| {
+        let existing = window.get_result_text();
+        let updated = if existing.is_empty() {
+            message
+        } else {
+            format!("{existing}\n{message}")
+        };
+        window.set_result_text(updated.into());
+    });
+}
+
+fn post_status(window: &slint::Weak<MainWindow>, status: String) {
+    let _ = window.upgrade_in_event_loop(move |window| {
+        window.set_status_text(status.into());
+    });
+}
+
+fn finish_conversion(
+    window: &slint::Weak<MainWindow>,
+    converted: usize,
+    skipped: usize,
+    failed: usize,
+    cancelled: bool,
+) {
+    let _ = window.upgrade_in_event_loop(move |window| {
+        window.set_converting(false);
+        let prefix = if cancelled { "Cancelled" } else { "Done" };
+        window.set_status_text(
+            format!("{prefix}: {converted} converted, {skipped} skipped, {failed} failed.").into(),
+        );
+    });
 }
 
 fn image_dimensions(path: &Path) -> Result<Dimensions, String> {

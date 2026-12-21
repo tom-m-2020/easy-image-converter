@@ -51,11 +51,15 @@ export component MainWindow inherits Window {
     in-out property <bool> divisible-enabled: false;
     in-out property <string> divisible-by: "8";
     in-out property <string> result-text: "Select images, then calculate.";
+    in-out property <string> status-text: "Ready.";
+    in-out property <bool> converting: false;
 
     callback select-images();
     callback select-output-folder();
     callback open-settings();
     callback preview-conversion();
+    callback start-conversion();
+    callback cancel-conversion();
     callback width-edited(string);
     callback height-edited(string);
 
@@ -66,6 +70,7 @@ export component MainWindow inherits Window {
 
             GroupBox {
                 title: "Input";
+                enabled: !root.converting;
                 VerticalLayout {
                     spacing: 8px;
                     HorizontalLayout {
@@ -78,6 +83,7 @@ export component MainWindow inherits Window {
 
             GroupBox {
                 title: "Output";
+                enabled: !root.converting;
                 VerticalLayout {
                     spacing: 8px;
                     HorizontalLayout {
@@ -108,6 +114,7 @@ export component MainWindow inherits Window {
 
             GroupBox {
                 title: "Resize";
+                enabled: !root.converting;
                 VerticalLayout {
                     spacing: 8px;
 
@@ -173,7 +180,25 @@ export component MainWindow inherits Window {
                 }
             }
 
-            Button { text: "Preview conversion plan"; clicked => { root.preview-conversion(); } }
+            HorizontalLayout {
+                Button {
+                    text: "Preview conversion plan";
+                    enabled: !root.converting;
+                    clicked => { root.preview-conversion(); }
+                }
+                Button {
+                    text: "Convert";
+                    enabled: !root.converting;
+                    clicked => { root.start-conversion(); }
+                }
+                Button {
+                    text: "Cancel";
+                    enabled: root.converting;
+                    clicked => { root.cancel-conversion(); }
+                }
+            }
+
+            Text { text: "Status: " + root.status-text; }
 
             GroupBox {
                 title: "Command preview";
