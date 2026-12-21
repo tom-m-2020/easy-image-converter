@@ -50,6 +50,55 @@ fn unselected_png_metadata_is_not_copied_to_finished_output() {
     fs::remove_dir_all(directory).unwrap();
 }
 
+#[test]
+fn standard_png_xmp_chunk_replaces_magick_raw_profile_representation() {
+    let directory = test_directory();
+    let source = directory.join("source.png");
+    let output = directory.join("output.png");
+    let xmp = br#"<x:xmpmeta><dc:title>Example</dc:title></x:xmpmeta>"#;
+    let mut standard_xmp = b"XML:com.adobe.xmp\0\0\0\0\0".to_vec();
+    standard_xmp.extend_from_slice(xmp);
+    fs::write(&source, png_with_chunks(&[(b"iTXt", &standard_xmp)])).unwrap();
+    fs::write(
+        &output,
+        png_with_chunks(&[
+            (b"zTXt", b"Raw profile type xmp\0\0rewritten"),
+            (b"tEXt", b"dc:title\0Example"),
+            (b"tEXt", b"xmp:CreateDate\x002026-12-21"),
+        ]),
+    )
+    .unwrap();
+
+    preserve_selected_png_text(
+        &source,
+        &output,
+        MetadataSelection {
+            xmp: true,
+            ..MetadataSelection::default()
+        },
+    )
+    .unwrap();
+
+    let finished = inspect_png_text(
+        &output,
+        &[
+            "XML:com.adobe.xmp",
+            "Raw profile type xmp",
+            "dc:title",
+            "xmp:CreateDate",
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        finished["XML:com.adobe.xmp"],
+        png_chunk(b"iTXt", &standard_xmp)
+    );
+    assert!(!finished.contains_key("Raw profile type xmp"));
+    assert!(!finished.contains_key("dc:title"));
+    assert!(!finished.contains_key("xmp:CreateDate"));
+    fs::remove_dir_all(directory).unwrap();
+}
+
 fn test_directory() -> std::path::PathBuf {
     let directory = std::env::temp_dir().join(format!(
         "converter-core-metadata-{}-{}",
@@ -61,21 +110,41 @@ fn test_directory() -> std::path::PathBuf {
 }
 
 fn png(text: &[(&str, &[u8])]) -> Vec<u8> {
+    let chunks = text
+        .iter()
+        .map(|(keyword, value)| {
+            let mut payload = keyword.as_bytes().to_vec();
+            payload.push(0);
+            payload.extend_from_slice(value);
+            (b"tEXt" as &[u8; 4], payload)
+        })
+        .collect::<Vec<_>>();
+    let borrowed = chunks
+        .iter()
+        .map(|(kind, payload)| (*kind, payload.as_slice()))
+        .collect::<Vec<_>>();
+    png_with_chunks(&borrowed)
+}
+
+fn png_with_chunks(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     let mut bytes = vec![137, 80, 78, 71, 13, 10, 26, 10];
     let mut ihdr = Vec::new();
     ihdr.extend(1_u32.to_be_bytes());
     ihdr.extend(1_u32.to_be_bytes());
     ihdr.extend([8, 6, 0, 0, 0]);
     append_chunk(&mut bytes, b"IHDR", &ihdr);
-    for (keyword, value) in text {
-        let mut payload = keyword.as_bytes().to_vec();
-        payload.push(0);
-        payload.extend_from_slice(value);
-        append_chunk(&mut bytes, b"tEXt", &payload);
+    for (kind, payload) in chunks {
+        append_chunk(&mut bytes, kind, payload);
     }
     append_chunk(&mut bytes, b"IDAT", &[]);
     append_chunk(&mut bytes, b"IEND", &[]);
     bytes
+}
+
+fn png_chunk(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut chunk = Vec::new();
+    append_chunk(&mut chunk, kind, payload);
+    chunk
 }
 
 fn append_chunk(output: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {

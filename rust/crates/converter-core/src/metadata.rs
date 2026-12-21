@@ -56,8 +56,10 @@ pub fn preserve_selected_png_text(
         .text_keywords()
         .into_iter()
         .filter_map(|(keyword, enabled)| enabled.then_some(keyword))
+        .chain(selection.xmp.then_some("XML:com.adobe.xmp"))
         .collect::<Vec<_>>();
     let source_chunks = png_text_chunks(&source, &selected)?;
+    let restore_standard_xmp = source_chunks.contains_key("XML:com.adobe.xmp");
     let mut result = Vec::new();
     for keyword in &selected {
         result.push(PngTextPreservation {
@@ -83,9 +85,17 @@ pub fn preserve_selected_png_text(
             }
             inserted = true;
         }
-        let remove = keyword
-            .as_deref()
-            .is_some_and(|keyword| selected.contains(&keyword));
+        let remove = keyword.as_deref().is_some_and(|keyword| {
+            selected.contains(&keyword)
+                || restore_standard_xmp
+                    && (keyword.eq_ignore_ascii_case("Raw profile type xmp")
+                        || keyword
+                            .get(..4)
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("xmp:"))
+                        || keyword
+                            .get(..3)
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("dc:")))
+        });
         if !remove {
             rewritten.extend_from_slice(&output[offset..chunk_end]);
         }
