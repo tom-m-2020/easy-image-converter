@@ -49,6 +49,25 @@ pub struct JpegPlanSettings<'a> {
     pub jpeg: JpegSettings,
 }
 
+#[derive(Debug, Clone)]
+pub struct AvifPlanSettings<'a> {
+    pub output_directory: &'a Path,
+    pub filename_template: &'a str,
+    pub collision_policy: CollisionPolicy,
+    pub target_size: TargetSize,
+    pub divisible_by: Option<u32>,
+    pub aspect_handling: AspectHandling,
+    pub resize_condition: ResizeCondition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvifPlan {
+    pub input_path: PathBuf,
+    pub output_path: PathBuf,
+    pub dimensions: Dimensions,
+    pub resize_required: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConversionPlan {
     pub input_path: PathBuf,
@@ -143,6 +162,47 @@ pub fn build_jpeg_plan(
 }
 
 impl Error for PlanError {}
+
+pub fn build_avif_plan(
+    input_path: &Path,
+    source: Dimensions,
+    index: usize,
+    settings: &AvifPlanSettings<'_>,
+    reserved_paths: &mut HashSet<PathBuf>,
+) -> Result<Option<AvifPlan>, PlanError> {
+    let calculated = calculate_resize_plan(source, settings.target_size, settings.divisible_by)
+        .map_err(PlanError::Resize)?;
+    let resize_required = should_resize(
+        source,
+        calculated,
+        settings.aspect_handling,
+        settings.resize_condition,
+    )
+    .map_err(PlanError::Resize)?;
+    let dimensions = if resize_required { calculated } else { source };
+    let filename = output_filename(
+        settings.filename_template,
+        input_path,
+        index,
+        dimensions,
+        "avif",
+    )?;
+    let Some(output_path) = resolve_output_path(
+        settings.output_directory,
+        &filename,
+        settings.collision_policy,
+        reserved_paths,
+    ) else {
+        return Ok(None);
+    };
+    reserved_paths.insert(output_path.clone());
+    Ok(Some(AvifPlan {
+        input_path: input_path.to_path_buf(),
+        output_path,
+        dimensions,
+        resize_required,
+    }))
+}
 
 pub fn build_png_plan(
     input_path: &Path,

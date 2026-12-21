@@ -3,10 +3,12 @@ import { Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView, SpinBox, Te
 export component SettingsWindow inherits Window {
     title: "Settings";
     width: 620px;
-    height: 170px;
+    height: 230px;
 
     in-out property <string> magick-path: "magick.exe";
+    in-out property <string> avifenc-path: "avifenc.exe";
     callback browse-magick();
+    callback browse-avifenc();
     callback save-settings();
     callback cancel-settings();
 
@@ -18,6 +20,11 @@ export component SettingsWindow inherits Window {
         HorizontalLayout {
             LineEdit { text <=> root.magick-path; }
             Button { text: "Browse..."; clicked => { root.browse-magick(); } }
+        }
+        Text { text: "avifenc executable"; }
+        HorizontalLayout {
+            LineEdit { text <=> root.avifenc-path; }
+            Button { text: "Browse..."; clicked => { root.browse-avifenc(); } }
         }
         HorizontalLayout {
             Rectangle { horizontal-stretch: 1; }
@@ -40,6 +47,7 @@ export component MainWindow inherits Window {
     in-out property <string> filename-template: "{Filename}";
     in-out property <string> collision-policy: "Add number";
     in-out property <string> magick-path: "magick.exe";
+    in-out property <string> avifenc-path: "avifenc.exe";
     in-out property <string> target-mode: "Megapixels";
     in-out property <string> megapixels: "1.00";
     in-out property <string> target-width: "1024";
@@ -62,6 +70,17 @@ export component MainWindow inherits Window {
     in-out property <bool> jpeg-optimize-huffman: true;
     in-out property <string> jpeg-dct-method: "Default";
     in-out property <string> jpeg-subsampling: "Automatic";
+    in-out property <bool> avif-quality-enabled: true;
+    in-out property <int> avif-quality: 60;
+    in-out property <bool> avif-maximum-bytes-enabled: false;
+    in-out property <string> avif-maximum-bytes: "100000";
+    in-out property <int> avif-search-step: 5;
+    in-out property <string> avif-depth: "10";
+    in-out property <string> avif-yuv: "420";
+    in-out property <string> avif-codec: "aom";
+    in-out property <int> avif-speed: 0;
+    in-out property <string> avif-jobs: "all";
+    in-out property <bool> avif-sharp-yuv: true;
     in-out property <string> result-text: "Select images, then calculate.";
     in-out property <string> status-text: "Ready.";
     in-out property <bool> converting: false;
@@ -105,7 +124,7 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         Text { text: "Format"; width: 120px; vertical-alignment: center; }
                         ComboBox {
-                            model: ["PNG - Portable Network Graphics", "JPEG - JPEG / JFIF"];
+                            model: ["PNG - Portable Network Graphics", "JPEG - JPEG / JFIF", "AVIF - AV1 Image File Format"];
                             current-value <=> root.output-format;
                         }
                         Button { text: "Settings..."; clicked => { root.open-settings(); } }
@@ -270,6 +289,56 @@ export component MainWindow inherits Window {
                             current-value <=> root.jpeg-subsampling;
                         }
                     }
+                }
+            }
+
+            if root.output-format == "AVIF - AV1 Image File Format": GroupBox {
+                title: "AVIF settings";
+                enabled: !root.converting;
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        CheckBox { text: "Color quality"; width: 160px; checked <=> root.avif-quality-enabled; }
+                        SpinBox {
+                            minimum: 0;
+                            maximum: 100;
+                            value <=> root.avif-quality;
+                            enabled: root.avif-quality-enabled;
+                        }
+                    }
+                    HorizontalLayout {
+                        CheckBox { text: "Maximum bytes"; width: 160px; checked <=> root.avif-maximum-bytes-enabled; }
+                        LineEdit {
+                            text <=> root.avif-maximum-bytes;
+                            enabled: root.avif-maximum-bytes-enabled;
+                        }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Search step"; width: 160px; vertical-alignment: center; }
+                        SpinBox {
+                            minimum: 1;
+                            maximum: 100;
+                            value <=> root.avif-search-step;
+                            enabled: root.avif-quality-enabled && root.avif-maximum-bytes-enabled;
+                        }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Depth"; width: 160px; vertical-alignment: center; }
+                        ComboBox { model: ["8", "10", "12"]; current-value <=> root.avif-depth; }
+                        Text { text: "YUV"; vertical-alignment: center; }
+                        ComboBox { model: ["444", "422", "420", "400"]; current-value <=> root.avif-yuv; }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Codec"; width: 160px; vertical-alignment: center; }
+                        ComboBox { model: ["aom", "rav1e", "svt"]; current-value <=> root.avif-codec; }
+                        Text { text: "Speed"; vertical-alignment: center; }
+                        SpinBox { minimum: 0; maximum: 10; value <=> root.avif-speed; }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Worker jobs"; width: 160px; vertical-alignment: center; }
+                        LineEdit { text <=> root.avif-jobs; }
+                    }
+                    CheckBox { text: "Use SharpYUV for YUV 4:2:0"; checked <=> root.avif-sharp-yuv; }
                 }
             }
 

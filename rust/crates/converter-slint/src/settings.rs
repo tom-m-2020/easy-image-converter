@@ -14,6 +14,7 @@ const SETTINGS_VERSION: u32 = 1;
 pub struct AppSettings {
     pub version: u32,
     pub magick_path: String,
+    pub avifenc_path: String,
     pub output_folder: String,
     pub output_format: String,
     pub filename_template: String,
@@ -40,6 +41,17 @@ pub struct AppSettings {
     pub jpeg_optimize_huffman: bool,
     pub jpeg_dct_method: String,
     pub jpeg_subsampling: String,
+    pub avif_quality_enabled: bool,
+    pub avif_quality: u8,
+    pub avif_maximum_bytes_enabled: bool,
+    pub avif_maximum_bytes: String,
+    pub avif_search_step: u8,
+    pub avif_depth: String,
+    pub avif_yuv: String,
+    pub avif_codec: String,
+    pub avif_speed: u8,
+    pub avif_jobs: String,
+    pub avif_sharp_yuv: bool,
 }
 
 impl Default for AppSettings {
@@ -47,6 +59,7 @@ impl Default for AppSettings {
         Self {
             version: SETTINGS_VERSION,
             magick_path: "magick.exe".into(),
+            avifenc_path: "avifenc.exe".into(),
             output_folder: String::new(),
             output_format: "PNG - Portable Network Graphics".into(),
             filename_template: "{Filename}".into(),
@@ -73,6 +86,17 @@ impl Default for AppSettings {
             jpeg_optimize_huffman: true,
             jpeg_dct_method: "Default".into(),
             jpeg_subsampling: "Automatic".into(),
+            avif_quality_enabled: true,
+            avif_quality: 60,
+            avif_maximum_bytes_enabled: false,
+            avif_maximum_bytes: "100000".into(),
+            avif_search_step: 5,
+            avif_depth: "10".into(),
+            avif_yuv: "420".into(),
+            avif_codec: "aom".into(),
+            avif_speed: 0,
+            avif_jobs: "all".into(),
+            avif_sharp_yuv: true,
         }
     }
 }

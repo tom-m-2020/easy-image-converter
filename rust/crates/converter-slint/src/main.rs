@@ -1,25 +1,30 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use converter_core::{
-    AspectHandling, CollisionPolicy, ConversionPlan, Dimensions, JpegDctMethod, JpegPlanSettings,
-    JpegQualityMode, JpegSettings, JpegSubsampling, PngFilter, PngPlanSettings, PngSettings,
-    ResizeCondition, TargetSize, ToolCommand, build_jpeg_plan, build_png_plan,
-    calculate_resize_plan, format_command,
+    AspectHandling, AvifIntermediateOptions, AvifPlan, AvifPlanSettings, AvifQualitySearch,
+    AvifRateControl, AvifSettings, AvifYuv, CollisionPolicy, ConversionPlan, Dimensions,
+    JpegDctMethod, JpegPlanSettings, JpegQualityMode, JpegSettings, JpegSubsampling, PngFilter,
+    PngPlanSettings, PngSettings, QualitySearchDecision, ResizeCondition, TargetSize, ToolCommand,
+    build_avif_command, build_avif_intermediate_command, build_avif_plan, build_jpeg_plan,
+    build_png_plan, calculate_resize_plan, format_command,
 };
 use slint::ComponentHandle;
 
 use settings::AppSettings;
 
 slint::include_modules!();
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn main() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
@@ -51,6 +56,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
 fn apply_settings(window: &MainWindow, settings: &AppSettings) {
     window.set_magick_path(settings.magick_path.clone().into());
+    window.set_avifenc_path(settings.avifenc_path.clone().into());
     window.set_output_folder(settings.output_folder.clone().into());
     window.set_output_summary(if settings.output_folder.is_empty() {
         "No output folder selected".into()
@@ -82,6 +88,17 @@ fn apply_settings(window: &MainWindow, settings: &AppSettings) {
     window.set_jpeg_optimize_huffman(settings.jpeg_optimize_huffman);
     window.set_jpeg_dct_method(settings.jpeg_dct_method.clone().into());
     window.set_jpeg_subsampling(settings.jpeg_subsampling.clone().into());
+    window.set_avif_quality_enabled(settings.avif_quality_enabled);
+    window.set_avif_quality(i32::from(settings.avif_quality));
+    window.set_avif_maximum_bytes_enabled(settings.avif_maximum_bytes_enabled);
+    window.set_avif_maximum_bytes(settings.avif_maximum_bytes.clone().into());
+    window.set_avif_search_step(i32::from(settings.avif_search_step));
+    window.set_avif_depth(settings.avif_depth.clone().into());
+    window.set_avif_yuv(settings.avif_yuv.clone().into());
+    window.set_avif_codec(settings.avif_codec.clone().into());
+    window.set_avif_speed(i32::from(settings.avif_speed));
+    window.set_avif_jobs(settings.avif_jobs.clone().into());
+    window.set_avif_sharp_yuv(settings.avif_sharp_yuv);
 }
 
 fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
@@ -89,9 +106,16 @@ fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
         .map_err(|_| "PNG compression level must be between 0 and 9.")?;
     let jpeg_quality = u8::try_from(window.get_jpeg_quality())
         .map_err(|_| "JPEG quality must be between 1 and 100.")?;
+    let avif_quality = u8::try_from(window.get_avif_quality())
+        .map_err(|_| "AVIF color quality must be between 0 and 100.")?;
+    let avif_search_step = u8::try_from(window.get_avif_search_step())
+        .map_err(|_| "AVIF search step must be between 1 and 100.")?;
+    let avif_speed = u8::try_from(window.get_avif_speed())
+        .map_err(|_| "AVIF speed must be between 0 and 10.")?;
     Ok(AppSettings {
         version: 1,
         magick_path: window.get_magick_path().to_string(),
+        avifenc_path: window.get_avifenc_path().to_string(),
         output_folder: window.get_output_folder().to_string(),
         output_format: window.get_output_format().to_string(),
         filename_template: window.get_filename_template().to_string(),
@@ -118,6 +142,17 @@ fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
         jpeg_optimize_huffman: window.get_jpeg_optimize_huffman(),
         jpeg_dct_method: window.get_jpeg_dct_method().to_string(),
         jpeg_subsampling: window.get_jpeg_subsampling().to_string(),
+        avif_quality_enabled: window.get_avif_quality_enabled(),
+        avif_quality,
+        avif_maximum_bytes_enabled: window.get_avif_maximum_bytes_enabled(),
+        avif_maximum_bytes: window.get_avif_maximum_bytes().to_string(),
+        avif_search_step,
+        avif_depth: window.get_avif_depth().to_string(),
+        avif_yuv: window.get_avif_yuv().to_string(),
+        avif_codec: window.get_avif_codec().to_string(),
+        avif_speed,
+        avif_jobs: window.get_avif_jobs().to_string(),
+        avif_sharp_yuv: window.get_avif_sharp_yuv(),
     })
 }
 
@@ -154,6 +189,7 @@ fn connect_settings(window: &MainWindow, settings_window: &SettingsWindow) {
             return;
         };
         settings.set_magick_path(window.get_magick_path());
+        settings.set_avifenc_path(window.get_avifenc_path());
         if let Err(error) = settings.show() {
             window.set_result_text(format!("Error: Could not open Settings: {error}").into());
         }
@@ -172,6 +208,19 @@ fn connect_settings(window: &MainWindow, settings_window: &SettingsWindow) {
         }
     });
 
+    let weak_settings = settings_window.as_weak();
+    settings_window.on_browse_avifenc(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("avifenc executable", &["exe"])
+            .pick_file()
+        else {
+            return;
+        };
+        if let Some(settings) = weak_settings.upgrade() {
+            settings.set_avifenc_path(path.to_string_lossy().into_owned().into());
+        }
+    });
+
     let weak_window = window.as_weak();
     let weak_settings = settings_window.as_weak();
     settings_window.on_save_settings(move || {
@@ -180,6 +229,7 @@ fn connect_settings(window: &MainWindow, settings_window: &SettingsWindow) {
             return;
         };
         window.set_magick_path(settings.get_magick_path());
+        window.set_avifenc_path(settings.get_avifenc_path());
         if let Err(error) = save_window_settings(&window) {
             window.set_status_text(format!("Could not save settings: {error}").into());
         }
@@ -309,8 +359,37 @@ fn connect_preview(window: &MainWindow, selected_files: Rc<RefCell<Vec<PathBuf>>
 }
 
 struct PlannedBatch {
-    plans: Vec<ConversionPlan>,
+    jobs: Vec<PlannedJob>,
     skipped: Vec<PathBuf>,
+    verification_tools: Vec<(&'static str, PathBuf)>,
+}
+
+enum PlannedJob {
+    Direct(ConversionPlan),
+    Avif(AvifConversionPlan),
+}
+
+struct AvifConversionPlan {
+    plan: AvifPlan,
+    magick_path: PathBuf,
+    avifenc_path: PathBuf,
+    settings: AvifSettings,
+    rate_policy: AvifRatePolicy,
+    aspect_handling: AspectHandling,
+    resize_filter: String,
+    background_color: String,
+    remove_alpha: bool,
+}
+
+#[derive(Clone, Copy)]
+enum AvifRatePolicy {
+    Quality(u8),
+    TargetSize(u64),
+    StrictMaximum {
+        starting_quality: u8,
+        search_step: u8,
+        maximum_bytes: u64,
+    },
 }
 
 fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<PlannedBatch, String> {
@@ -322,7 +401,7 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
         return Err("Select an existing output folder.".into());
     }
     let magick_path = PathBuf::from(window.get_magick_path().as_str().trim());
-    validate_tool_path(&magick_path)?;
+    validate_tool_path(&magick_path, "ImageMagick")?;
     let target = target_size_from_window(window)?;
     let divisible_by = if window.get_divisible_enabled() {
         Some(parse_u32(&window.get_divisible_by(), "Divisible by")?)
@@ -344,8 +423,9 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
         return Err("Enter a background color for padding or alpha removal.".into());
     }
     let mut reserved_paths = HashSet::new();
-    let mut plans = Vec::new();
+    let mut jobs = Vec::new();
     let mut skipped = Vec::new();
+    let mut verification_tools = vec![("ImageMagick", magick_path.clone())];
 
     match window.get_output_format().as_str() {
         "PNG - Portable Network Graphics" => {
@@ -382,7 +462,7 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                         &settings,
                         &mut reserved_paths,
                     ),
-                    &mut plans,
+                    &mut jobs,
                     &mut skipped,
                 )?;
             }
@@ -428,25 +508,111 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                         &settings,
                         &mut reserved_paths,
                     ),
-                    &mut plans,
+                    &mut jobs,
                     &mut skipped,
                 )?;
+            }
+        }
+        "AVIF - AV1 Image File Format" => {
+            let avifenc_path = PathBuf::from(window.get_avifenc_path().as_str().trim());
+            validate_tool_path(&avifenc_path, "avifenc")?;
+            verification_tools.push(("avifenc", avifenc_path.clone()));
+            let quality_enabled = window.get_avif_quality_enabled();
+            let maximum_enabled = window.get_avif_maximum_bytes_enabled();
+            if !quality_enabled && !maximum_enabled {
+                return Err("Enable AVIF color quality, maximum bytes, or both.".into());
+            }
+            let quality = u8::try_from(window.get_avif_quality())
+                .ok()
+                .filter(|quality| *quality <= 100)
+                .ok_or("AVIF color quality must be between 0 and 100.")?;
+            let maximum_bytes = if maximum_enabled {
+                Some(parse_u64(
+                    &window.get_avif_maximum_bytes(),
+                    "AVIF maximum bytes",
+                )?)
+            } else {
+                None
+            };
+            let search_step = u8::try_from(window.get_avif_search_step())
+                .ok()
+                .filter(|step| *step > 0)
+                .ok_or("AVIF search step must be between 1 and 100.")?;
+            let rate_policy = match (quality_enabled, maximum_bytes) {
+                (true, Some(maximum_bytes)) => AvifRatePolicy::StrictMaximum {
+                    starting_quality: quality,
+                    search_step,
+                    maximum_bytes,
+                },
+                (true, None) => AvifRatePolicy::Quality(quality),
+                (false, Some(maximum_bytes)) => AvifRatePolicy::TargetSize(maximum_bytes),
+                (false, None) => unreachable!(),
+            };
+            let avif_settings = AvifSettings {
+                codec: window.get_avif_codec().to_string(),
+                speed: u8::try_from(window.get_avif_speed())
+                    .ok()
+                    .filter(|speed| *speed <= 10)
+                    .ok_or("AVIF speed must be between 0 and 10.")?,
+                jobs: window.get_avif_jobs().to_string(),
+                depth: parse_u8(&window.get_avif_depth(), "AVIF depth")?,
+                yuv: avif_yuv_from_text(&window.get_avif_yuv())?,
+                sharp_yuv: window.get_avif_sharp_yuv(),
+                ignore_alpha: window.get_remove_alpha(),
+            };
+            let settings = AvifPlanSettings {
+                output_directory: &output_directory,
+                filename_template: filename_template.as_str(),
+                collision_policy,
+                target_size: target,
+                divisible_by,
+                aspect_handling: aspect,
+                resize_condition: condition,
+            };
+            for (offset, input_path) in files.iter().enumerate() {
+                let source = image_dimensions(input_path)?;
+                match build_avif_plan(
+                    input_path,
+                    source,
+                    offset + 1,
+                    &settings,
+                    &mut reserved_paths,
+                )
+                .map_err(|error| format!("{}: {error}", input_path.display()))?
+                {
+                    Some(plan) => jobs.push(PlannedJob::Avif(AvifConversionPlan {
+                        plan,
+                        magick_path: magick_path.clone(),
+                        avifenc_path: avifenc_path.clone(),
+                        settings: avif_settings.clone(),
+                        rate_policy,
+                        aspect_handling: aspect,
+                        resize_filter: resize_filter.to_string(),
+                        background_color: background_color.to_string(),
+                        remove_alpha: window.get_remove_alpha(),
+                    })),
+                    None => skipped.push(input_path.clone()),
+                }
             }
         }
         value => return Err(format!("Unsupported output format: {value}")),
     }
 
-    Ok(PlannedBatch { plans, skipped })
+    Ok(PlannedBatch {
+        jobs,
+        skipped,
+        verification_tools,
+    })
 }
 
 fn collect_plan(
     input_path: &Path,
     result: Result<Option<ConversionPlan>, converter_core::PlanError>,
-    plans: &mut Vec<ConversionPlan>,
+    jobs: &mut Vec<PlannedJob>,
     skipped: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
     match result.map_err(|error| format!("{}: {error}", input_path.display()))? {
-        Some(plan) => plans.push(plan),
+        Some(plan) => jobs.push(PlannedJob::Direct(plan)),
         None => skipped.push(input_path.to_path_buf()),
     }
     Ok(())
@@ -454,16 +620,51 @@ fn collect_plan(
 
 fn format_batch_preview(batch: &PlannedBatch) -> String {
     let mut preview = Vec::new();
-    for (offset, plan) in batch.plans.iter().enumerate() {
-        preview.push(format!(
-            "[{}] {} -> {} ({} x {})\n{}",
-            offset + 1,
-            plan.input_path.display(),
-            plan.output_path.display(),
-            plan.dimensions.width,
-            plan.dimensions.height,
-            format_command(&plan.command)
-        ));
+    for (offset, job) in batch.jobs.iter().enumerate() {
+        match job {
+            PlannedJob::Direct(plan) => preview.push(format!(
+                "[{}] {} -> {} ({} x {})\n{}",
+                offset + 1,
+                plan.input_path.display(),
+                plan.output_path.display(),
+                plan.dimensions.width,
+                plan.dimensions.height,
+                format_command(&plan.command)
+            )),
+            PlannedJob::Avif(avif) => {
+                let intermediate = Path::new(r"<temporary>\intermediate.png");
+                let candidate = Path::new(r"<temporary>\candidate.avif");
+                let magick = build_avif_intermediate_command(
+                    &avif.magick_path,
+                    &avif.plan.input_path,
+                    intermediate,
+                    avif_intermediate_options(avif),
+                )
+                .map(|command| format_command(&command))
+                .unwrap_or_else(|error| format!("Invalid ImageMagick command: {error}"));
+                let rate_control = initial_avif_rate_control(avif.rate_policy);
+                let encoder = build_avif_command(
+                    &avif.avifenc_path,
+                    intermediate,
+                    candidate,
+                    &avif.settings,
+                    rate_control,
+                )
+                .map(|command| format_command(&command))
+                .unwrap_or_else(|error| format!("Invalid avifenc command: {error}"));
+                preview.push(format!(
+                    "[{}] {} -> {} ({} x {})\n{}\n{}\n{}",
+                    offset + 1,
+                    avif.plan.input_path.display(),
+                    avif.plan.output_path.display(),
+                    avif.plan.dimensions.width,
+                    avif.plan.dimensions.height,
+                    avif_policy_description(avif.rate_policy),
+                    magick,
+                    encoder
+                ));
+            }
+        }
     }
     for input_path in &batch.skipped {
         preview.push(format!(
@@ -500,7 +701,7 @@ fn connect_conversion(
         if let Err(error) = save_window_settings(&window) {
             window.set_status_text(format!("Could not save settings: {error}").into());
         }
-        if batch.plans.is_empty() {
+        if batch.jobs.is_empty() {
             window.set_result_text(format_batch_preview(&batch).into());
             window.set_status_text("Nothing to convert.".into());
             return;
@@ -508,7 +709,7 @@ fn connect_conversion(
 
         cancellation.store(false, Ordering::Relaxed);
         window.set_converting(true);
-        window.set_status_text("Verifying ImageMagick...".into());
+        window.set_status_text("Verifying dependencies...".into());
         window.set_result_text("".into());
 
         let worker_window = window.as_weak();
@@ -523,73 +724,58 @@ fn execute_batch(
     window: slint::Weak<MainWindow>,
 ) {
     let skipped = batch.skipped.len();
-    let Some(first_plan) = batch.plans.first() else {
+    if batch.jobs.is_empty() {
         finish_conversion(&window, 0, skipped, 0, false);
         return;
-    };
+    }
 
-    post_log(
-        &window,
-        format!("{} -version", first_plan.command.program.display()),
-    );
-    match Command::new(&first_plan.command.program)
-        .arg("-version")
-        .output()
-    {
-        Ok(output) if output.status.success() => {
-            post_bytes(&window, &output.stdout);
-            post_bytes(&window, &output.stderr);
-        }
-        Ok(output) => {
-            post_bytes(&window, &output.stdout);
-            post_bytes(&window, &output.stderr);
-            post_log(
-                &window,
-                format!("ImageMagick verification failed with {}.", output.status),
-            );
-            finish_conversion(&window, 0, skipped, batch.plans.len(), false);
-            return;
-        }
-        Err(error) => {
-            post_log(&window, format!("Could not start ImageMagick: {error}"));
-            finish_conversion(&window, 0, skipped, batch.plans.len(), false);
+    for (name, path) in &batch.verification_tools {
+        if let Err(error) = verify_tool(name, path, &window) {
+            post_log(&window, error);
+            finish_conversion(&window, 0, skipped, batch.jobs.len(), false);
             return;
         }
     }
 
-    let total = batch.plans.len();
+    let total = batch.jobs.len();
     let mut converted = 0;
     let mut failed = 0;
-    for (offset, plan) in batch.plans.into_iter().enumerate() {
+    for (offset, job) in batch.jobs.into_iter().enumerate() {
         if cancellation.load(Ordering::Relaxed) {
             finish_conversion(&window, converted, skipped, failed, true);
             return;
         }
         post_status(&window, format!("Converting {} of {total}...", offset + 1));
+        let (input_path, output_path, dimensions) = job_details(&job);
         post_log(
             &window,
             format!(
                 "\n[{}] {} -> {} ({} x {})",
                 offset + 1,
-                plan.input_path.display(),
-                plan.output_path.display(),
-                plan.dimensions.width,
-                plan.dimensions.height
+                input_path.display(),
+                output_path.display(),
+                dimensions.width,
+                dimensions.height
             ),
         );
-        post_log(&window, format_command(&plan.command));
-        match run_tool_command(&plan.command, &cancellation, &window) {
+        let result = match &job {
+            PlannedJob::Direct(plan) => {
+                post_log(&window, format_command(&plan.command));
+                run_tool_command(&plan.command, &cancellation, &window)
+            }
+            PlannedJob::Avif(plan) => run_avif_conversion(plan, &cancellation, &window),
+        };
+        match result {
             Ok(()) => {
                 converted += 1;
-                let format = plan
-                    .output_path
+                let format = output_path
                     .extension()
                     .and_then(|extension| extension.to_str())
                     .unwrap_or("image")
                     .to_uppercase();
                 post_log(
                     &window,
-                    format!("Wrote {format}: {}", plan.output_path.display()),
+                    format!("Wrote {format}: {}", output_path.display()),
                 );
             }
             Err(error) if cancellation.load(Ordering::Relaxed) => {
@@ -605,6 +791,224 @@ fn execute_batch(
     }
 
     finish_conversion(&window, converted, skipped, failed, false);
+}
+
+fn verify_tool(name: &str, path: &Path, window: &slint::Weak<MainWindow>) -> Result<(), String> {
+    let version_argument = if name == "ImageMagick" {
+        "-version"
+    } else {
+        "--version"
+    };
+    post_log(window, format!("{} {version_argument}", path.display()));
+    match Command::new(path).arg(version_argument).output() {
+        Ok(output) if output.status.success() => {
+            post_bytes(window, &output.stdout);
+            post_bytes(window, &output.stderr);
+            Ok(())
+        }
+        Ok(output) => {
+            post_bytes(window, &output.stdout);
+            post_bytes(window, &output.stderr);
+            Err(format!(
+                "{name} verification failed with {}.",
+                output.status
+            ))
+        }
+        Err(error) => Err(format!("Could not start {name}: {error}")),
+    }
+}
+
+fn job_details(job: &PlannedJob) -> (&Path, &Path, Dimensions) {
+    match job {
+        PlannedJob::Direct(plan) => (&plan.input_path, &plan.output_path, plan.dimensions),
+        PlannedJob::Avif(plan) => (
+            &plan.plan.input_path,
+            &plan.plan.output_path,
+            plan.plan.dimensions,
+        ),
+    }
+}
+
+fn avif_intermediate_options(plan: &AvifConversionPlan) -> AvifIntermediateOptions<'_> {
+    AvifIntermediateOptions {
+        dimensions: plan.plan.dimensions,
+        resize_required: plan.plan.resize_required,
+        aspect_handling: plan.aspect_handling,
+        resize_filter: &plan.resize_filter,
+        background_color: &plan.background_color,
+        remove_alpha: plan.remove_alpha,
+    }
+}
+
+fn initial_avif_rate_control(policy: AvifRatePolicy) -> AvifRateControl {
+    match policy {
+        AvifRatePolicy::Quality(quality) => AvifRateControl::Quality(quality),
+        AvifRatePolicy::TargetSize(bytes) => AvifRateControl::TargetSize(bytes),
+        AvifRatePolicy::StrictMaximum {
+            starting_quality, ..
+        } => AvifRateControl::Quality(starting_quality),
+    }
+}
+
+fn avif_policy_description(policy: AvifRatePolicy) -> String {
+    match policy {
+        AvifRatePolicy::Quality(quality) => format!("AVIF color quality: {quality}"),
+        AvifRatePolicy::TargetSize(bytes) => {
+            format!("AVIF native target size: {bytes} bytes (closest-size mode)")
+        }
+        AvifRatePolicy::StrictMaximum {
+            starting_quality,
+            search_step,
+            maximum_bytes,
+        } => format!(
+            "AVIF strict maximum: start at quality {starting_quality}, step {search_step}, maximum {maximum_bytes} bytes"
+        ),
+    }
+}
+
+fn run_avif_conversion(
+    plan: &AvifConversionPlan,
+    cancellation: &AtomicBool,
+    window: &slint::Weak<MainWindow>,
+) -> Result<(), String> {
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp_directory = std::env::temp_dir().join(format!(
+        "EasyImageConverter-Rust-{}-{counter}",
+        std::process::id()
+    ));
+    fs::create_dir(&temp_directory).map_err(|error| {
+        format!(
+            "Could not create temporary directory {}: {error}",
+            temp_directory.display()
+        )
+    })?;
+    let result = run_avif_conversion_in_directory(plan, &temp_directory, cancellation, window);
+    if let Err(error) = fs::remove_dir_all(&temp_directory) {
+        post_log(
+            window,
+            format!(
+                "Could not remove temporary directory {}: {error}",
+                temp_directory.display()
+            ),
+        );
+    }
+    result
+}
+
+fn run_avif_conversion_in_directory(
+    plan: &AvifConversionPlan,
+    temp_directory: &Path,
+    cancellation: &AtomicBool,
+    window: &slint::Weak<MainWindow>,
+) -> Result<(), String> {
+    let intermediate = temp_directory.join("intermediate.png");
+    let candidate = temp_directory.join("candidate.avif");
+    let best = temp_directory.join("best.avif");
+    let magick = build_avif_intermediate_command(
+        &plan.magick_path,
+        &plan.plan.input_path,
+        &intermediate,
+        avif_intermediate_options(plan),
+    )
+    .map_err(|error| error.to_string())?;
+    post_log(window, format_command(&magick));
+    run_tool_command(&magick, cancellation, window)?;
+
+    match plan.rate_policy {
+        AvifRatePolicy::Quality(quality) => {
+            run_avif_encode(
+                plan,
+                &intermediate,
+                &candidate,
+                AvifRateControl::Quality(quality),
+                cancellation,
+                window,
+            )?;
+            copy_output(&candidate, &plan.plan.output_path)
+        }
+        AvifRatePolicy::TargetSize(bytes) => {
+            run_avif_encode(
+                plan,
+                &intermediate,
+                &candidate,
+                AvifRateControl::TargetSize(bytes),
+                cancellation,
+                window,
+            )?;
+            copy_output(&candidate, &plan.plan.output_path)
+        }
+        AvifRatePolicy::StrictMaximum {
+            starting_quality,
+            search_step,
+            maximum_bytes,
+        } => {
+            let mut search =
+                AvifQualitySearch::new(search_step, maximum_bytes).map_err(str::to_owned)?;
+            let mut quality = starting_quality;
+            loop {
+                post_log(window, format!("Testing AVIF color quality {quality}..."));
+                run_avif_encode(
+                    plan,
+                    &intermediate,
+                    &candidate,
+                    AvifRateControl::Quality(quality),
+                    cancellation,
+                    window,
+                )?;
+                let bytes = fs::metadata(&candidate)
+                    .map_err(|error| format!("Could not measure AVIF candidate: {error}"))?
+                    .len();
+                post_log(window, format!("Quality {quality} produced {bytes} bytes."));
+                if bytes <= maximum_bytes {
+                    fs::copy(&candidate, &best)
+                        .map_err(|error| format!("Could not retain AVIF candidate: {error}"))?;
+                }
+                match search.record(quality, bytes) {
+                    QualitySearchDecision::Test(next) => quality = next,
+                    QualitySearchDecision::Finished(selected) => {
+                        post_log(
+                            window,
+                            format!(
+                                "Selected quality {selected}; final size is within {maximum_bytes} bytes."
+                            ),
+                        );
+                        return copy_output(&best, &plan.plan.output_path);
+                    }
+                    QualitySearchDecision::NoFit => {
+                        return Err(format!(
+                            "No AVIF quality from {starting_quality} down to 0 fit within {maximum_bytes} bytes."
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn run_avif_encode(
+    plan: &AvifConversionPlan,
+    intermediate: &Path,
+    candidate: &Path,
+    rate_control: AvifRateControl,
+    cancellation: &AtomicBool,
+    window: &slint::Weak<MainWindow>,
+) -> Result<(), String> {
+    let command = build_avif_command(
+        &plan.avifenc_path,
+        intermediate,
+        candidate,
+        &plan.settings,
+        rate_control,
+    )
+    .map_err(|error| error.to_string())?;
+    post_log(window, format_command(&command));
+    run_tool_command(&command, cancellation, window)
+}
+
+fn copy_output(source: &Path, destination: &Path) -> Result<(), String> {
+    fs::copy(source, destination)
+        .map(|_| ())
+        .map_err(|error| format!("Could not write {}: {error}", destination.display()))
 }
 
 fn run_tool_command(
@@ -726,15 +1130,12 @@ fn image_dimensions(path: &Path) -> Result<Dimensions, String> {
     })
 }
 
-fn validate_tool_path(path: &Path) -> Result<(), String> {
+fn validate_tool_path(path: &Path, name: &str) -> Result<(), String> {
     if path.as_os_str().is_empty() {
-        return Err("Configure ImageMagick in Settings.".into());
+        return Err(format!("Configure {name} in Settings."));
     }
     if path.components().count() > 1 && !path.is_file() {
-        return Err(format!(
-            "ImageMagick executable not found: {}",
-            path.display()
-        ));
+        return Err(format!("{name} executable not found: {}", path.display()));
     }
     Ok(())
 }
@@ -778,6 +1179,16 @@ fn jpeg_subsampling_from_text(value: &str) -> Result<JpegSubsampling, String> {
         "4:2:2" => Ok(JpegSubsampling::Yuv422),
         "4:2:0" => Ok(JpegSubsampling::Yuv420),
         _ => Err(format!("Unknown JPEG subsampling: {value}")),
+    }
+}
+
+fn avif_yuv_from_text(value: &str) -> Result<AvifYuv, String> {
+    match value {
+        "444" => Ok(AvifYuv::Yuv444),
+        "422" => Ok(AvifYuv::Yuv422),
+        "420" => Ok(AvifYuv::Yuv420),
+        "400" => Ok(AvifYuv::Yuv400),
+        _ => Err(format!("Unknown AVIF YUV format: {value}")),
     }
 }
 
@@ -834,6 +1245,22 @@ fn parse_u32(value: &str, name: &str) -> Result<u32, String> {
         .trim()
         .parse()
         .map_err(|_| format!("{name} must be a positive whole number."))
+}
+
+fn parse_u8(value: &str, name: &str) -> Result<u8, String> {
+    value
+        .trim()
+        .parse()
+        .map_err(|_| format!("{name} must be a whole number."))
+}
+
+fn parse_u64(value: &str, name: &str) -> Result<u64, String> {
+    value
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|number| *number > 0)
+        .ok_or_else(|| format!("{name} must be a positive whole number."))
 }
 
 fn parse_f64(value: &str, name: &str) -> Result<f64, String> {
