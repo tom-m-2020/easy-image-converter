@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use converter_core::{
     AspectHandling, AvifIntermediateOptions, AvifMetadataFiles, AvifPlan, AvifPlanSettings,
@@ -26,6 +26,15 @@ use settings::AppSettings;
 slint::include_modules!();
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static PENDING_UI_LOG: Mutex<PendingUiLog> = Mutex::new(PendingUiLog {
+    text: String::new(),
+    update_scheduled: false,
+});
+
+struct PendingUiLog {
+    text: String,
+    update_scheduled: bool,
+}
 
 fn main() -> Result<(), slint::PlatformError> {
     let arguments = std::env::args().collect::<Vec<_>>();
@@ -1437,6 +1446,7 @@ fn connect_conversion(
         }
 
         cancellation.store(false, Ordering::Relaxed);
+        clear_pending_log();
         window.set_converting(true);
         window.set_status_text("Verifying dependencies...".into());
         window.set_result_text("".into());
@@ -2025,10 +2035,17 @@ fn run_tool_command(
         .take()
         .map(|stderr| spawn_log_reader(stderr, sender.clone()));
     drop(sender);
+    let mut buffered_output = String::new();
+    let mut last_output_flush = Instant::now();
 
     let status = loop {
         while let Ok(line) = receiver.try_recv() {
-            post_log(window, line);
+            append_log_line(&mut buffered_output, &line);
+        }
+        if last_output_flush.elapsed() >= Duration::from_millis(100) && !buffered_output.is_empty()
+        {
+            post_log(window, std::mem::take(&mut buffered_output));
+            last_output_flush = Instant::now();
         }
         if cancellation.load(Ordering::Relaxed) {
             let _ = child.kill();
@@ -2047,7 +2064,10 @@ fn run_tool_command(
     join_reader(stdout_thread);
     join_reader(stderr_thread);
     while let Ok(line) = receiver.try_recv() {
-        post_log(window, line);
+        append_log_line(&mut buffered_output, &line);
+    }
+    if !buffered_output.is_empty() {
+        post_log(window, buffered_output);
     }
     if status.success() {
         Ok(())
@@ -2076,6 +2096,13 @@ fn join_reader(reader: Option<thread::JoinHandle<()>>) {
     }
 }
 
+fn append_log_line(buffer: &mut String, line: &str) {
+    if !buffer.is_empty() {
+        buffer.push('\n');
+    }
+    buffer.push_str(line);
+}
+
 fn post_bytes(window: &slint::Weak<MainWindow>, bytes: &[u8]) {
     let text = String::from_utf8_lossy(bytes);
     for line in text.lines() {
@@ -2084,15 +2111,56 @@ fn post_bytes(window: &slint::Weak<MainWindow>, bytes: &[u8]) {
 }
 
 fn post_log(window: &slint::Weak<MainWindow>, message: String) {
-    let _ = window.upgrade_in_event_loop(move |window| {
-        let existing = window.get_result_text();
-        let updated = if existing.is_empty() {
-            message
+    let should_schedule = {
+        let mut pending = PENDING_UI_LOG
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        append_log_line(&mut pending.text, &message);
+        if pending.update_scheduled {
+            false
         } else {
-            format!("{existing}\n{message}")
-        };
-        window.set_result_text(updated.into());
-    });
+            pending.update_scheduled = true;
+            true
+        }
+    };
+    if !should_schedule {
+        return;
+    }
+
+    if window
+        .upgrade_in_event_loop(move |window| {
+            let pending_text = {
+                let mut pending = PENDING_UI_LOG
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                pending.update_scheduled = false;
+                std::mem::take(&mut pending.text)
+            };
+            if pending_text.is_empty() {
+                return;
+            }
+            let existing = window.get_result_text();
+            let updated = if existing.is_empty() {
+                pending_text
+            } else {
+                format!("{existing}\n{pending_text}")
+            };
+            window.set_result_text(updated.into());
+        })
+        .is_err()
+    {
+        let mut pending = PENDING_UI_LOG
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        pending.update_scheduled = false;
+    }
+}
+
+fn clear_pending_log() {
+    let mut pending = PENDING_UI_LOG
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    pending.text.clear();
 }
 
 fn post_status(window: &slint::Weak<MainWindow>, status: String) {
