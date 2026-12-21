@@ -1,4 +1,4 @@
-import { Button, CheckBox, ComboBox, GroupBox, LineEdit } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView } from "std-widgets.slint";
 
 export component MainWindow inherits Window {
     title: "Easy Image Converter - Rust prototype";
@@ -24,89 +24,96 @@ export component MainWindow inherits Window {
     callback width-edited(string);
     callback height-edited(string);
 
-    VerticalLayout {
-        padding: 16px;
-        spacing: 10px;
+    ScrollView {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
 
-        GroupBox {
-            title: "Input";
-            VerticalLayout {
-                spacing: 8px;
-                HorizontalLayout {
-                    Text { text: root.input-summary; vertical-alignment: center; }
-                    Button { text: "Select images..."; clicked => { root.select-images(); } }
+            GroupBox {
+                title: "Input";
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        Text { text: root.input-summary; vertical-alignment: center; }
+                        Button { text: "Select images..."; clicked => { root.select-images(); } }
+                    }
+                    Text { text: "First image size: " + root.source-size; }
                 }
-                Text { text: "First image size: " + root.source-size; }
+            }
+
+            GroupBox {
+                title: "Resize";
+                VerticalLayout {
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        Text { text: "Target size mode"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["Megapixels", "Width x Height", "Width", "Height", "Longest side", "Shortest side"];
+                            current-value <=> root.target-mode;
+                        }
+                    }
+
+                    if root.target-mode == "Megapixels": HorizontalLayout {
+                        Text { text: "Megapixels"; width: 120px; vertical-alignment: center; }
+                        LineEdit { text <=> root.megapixels; }
+                    }
+
+                    if root.target-mode == "Width x Height" || root.target-mode == "Width": HorizontalLayout {
+                        Text { text: "Width"; width: 120px; vertical-alignment: center; }
+                        LineEdit {
+                            text <=> root.target-width;
+                            edited(value) => { root.width-edited(value); }
+                        }
+                    }
+
+                    if root.target-mode == "Width x Height" || root.target-mode == "Height": HorizontalLayout {
+                        Text { text: "Height"; width: 120px; vertical-alignment: center; }
+                        LineEdit {
+                            text <=> root.target-height;
+                            edited(value) => { root.height-edited(value); }
+                        }
+                    }
+
+                    if root.target-mode == "Width x Height": CheckBox {
+                        text: "Keep ratio";
+                        checked <=> root.keep-ratio;
+                    }
+
+                    if root.target-mode == "Longest side" || root.target-mode == "Shortest side": HorizontalLayout {
+                        Text { text: "Side length"; width: 120px; vertical-alignment: center; }
+                        LineEdit { text <=> root.target-side; }
+                    }
+
+                    HorizontalLayout {
+                        Text { text: "Aspect handling"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["Stretch", "Crop", "Pad"];
+                            current-value <=> root.aspect-handling;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        Text { text: "Enlarge / Reduce"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["Always", "Reduce only", "Enlarge only"];
+                            current-value <=> root.resize-condition;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        CheckBox { text: "Divisible by"; width: 120px; checked <=> root.divisible-enabled; }
+                        LineEdit { text <=> root.divisible-by; enabled: root.divisible-enabled; }
+                    }
+                }
+            }
+
+            Button { text: "Calculate resize plan"; clicked => { root.calculate(); } }
+
+            GroupBox {
+                title: "Result";
+                Text { text: root.result-text; wrap: word-wrap; }
             }
         }
-
-        GroupBox {
-            title: "Resize";
-            GridLayout {
-                spacing: 8px;
-
-                Text { row: 0; col: 0; text: "Target size mode"; vertical-alignment: center; }
-                ComboBox {
-                    row: 0; col: 1;
-                    model: ["Megapixels", "Width x Height", "Width", "Height", "Longest side", "Shortest side"];
-                    current-value <=> root.target-mode;
-                }
-
-                Text { row: 1; col: 0; text: "Megapixels"; visible: root.target-mode == "Megapixels"; vertical-alignment: center; }
-                LineEdit { row: 1; col: 1; text <=> root.megapixels; visible: root.target-mode == "Megapixels"; }
-
-                Text { row: 2; col: 0; text: "Width"; visible: root.target-mode == "Width x Height" || root.target-mode == "Width"; vertical-alignment: center; }
-                LineEdit {
-                    row: 2; col: 1;
-                    text <=> root.target-width;
-                    visible: root.target-mode == "Width x Height" || root.target-mode == "Width";
-                    edited(value) => { root.width-edited(value); }
-                }
-
-                Text { row: 3; col: 0; text: "Height"; visible: root.target-mode == "Width x Height" || root.target-mode == "Height"; vertical-alignment: center; }
-                LineEdit {
-                    row: 3; col: 1;
-                    text <=> root.target-height;
-                    visible: root.target-mode == "Width x Height" || root.target-mode == "Height";
-                    edited(value) => { root.height-edited(value); }
-                }
-
-                CheckBox {
-                    row: 4; col: 0; colspan: 2;
-                    text: "Keep ratio";
-                    checked <=> root.keep-ratio;
-                    visible: root.target-mode == "Width x Height";
-                }
-
-                Text { row: 5; col: 0; text: "Side length"; visible: root.target-mode == "Longest side" || root.target-mode == "Shortest side"; vertical-alignment: center; }
-                LineEdit { row: 5; col: 1; text <=> root.target-side; visible: root.target-mode == "Longest side" || root.target-mode == "Shortest side"; }
-
-                Text { row: 6; col: 0; text: "Aspect handling"; vertical-alignment: center; }
-                ComboBox {
-                    row: 6; col: 1;
-                    model: ["Stretch", "Crop", "Pad"];
-                    current-value <=> root.aspect-handling;
-                }
-
-                Text { row: 7; col: 0; text: "Enlarge / Reduce"; vertical-alignment: center; }
-                ComboBox {
-                    row: 7; col: 1;
-                    model: ["Always", "Reduce only", "Enlarge only"];
-                    current-value <=> root.resize-condition;
-                }
-
-                CheckBox { row: 8; col: 0; text: "Divisible by"; checked <=> root.divisible-enabled; }
-                LineEdit { row: 8; col: 1; text <=> root.divisible-by; enabled: root.divisible-enabled; }
-            }
-        }
-
-        Button { text: "Calculate resize plan"; clicked => { root.calculate(); } }
-
-        GroupBox {
-            title: "Result";
-            Text { text: root.result-text; wrap: word-wrap; }
-        }
-
-        Rectangle { vertical-stretch: 1; }
     }
 }
