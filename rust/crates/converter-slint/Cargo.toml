@@ -4,3 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+converter-core = { version = "0.1.0", path = "../converter-core" }
+imagesize = "0.15.0"
+rfd = "0.18.0"
+slint = { version = "1.19.1", default-features = false, features = ["accessibility", "backend-winit", "compat-1-18", "renderer-software", "software-renderer-systemfonts", "std"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
