@@ -1,4 +1,4 @@
-import { AboutSlint, Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView, SpinBox, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, GroupBox, LineEdit, ScrollView, SpinBox, TabWidget, TextEdit } from "std-widgets.slint";
 
 export component SettingsWindow inherits Window {
     title: "Settings";
@@ -276,6 +276,7 @@ export component MainWindow inherits Window {
     in-out property <string> result-text: "Select images, then calculate.";
     in-out property <string> status-text: "Ready.";
     in-out property <bool> converting: false;
+    in-out property <int> active-tab: 0;
 
     callback select-images();
     callback select-output-folder();
@@ -306,10 +307,16 @@ export component MainWindow inherits Window {
         }
     }
 
-    ScrollView {
-        VerticalLayout {
-            padding: 16px;
-            spacing: 10px;
+    TabWidget {
+        current-index <=> root.active-tab;
+
+        Tab {
+            title: "Actions";
+
+            ScrollView {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
 
             GroupBox {
                 title: "Input";
@@ -459,33 +466,52 @@ export component MainWindow inherits Window {
                 }
             }
 
-            HorizontalLayout {
-                Button {
-                    text: "Preview conversion plan";
-                    enabled: !root.converting;
-                    clicked => { root.preview-conversion(); }
-                }
-                Button {
-                    text: "Convert";
-                    enabled: !root.converting;
-                    clicked => { root.start-conversion(); }
-                }
-                Button {
-                    text: "Cancel";
-                    enabled: root.converting;
-                    clicked => { root.cancel-conversion(); }
+                    HorizontalLayout {
+                        Button {
+                            text: "Preview conversion plan";
+                            enabled: !root.converting;
+                            clicked => {
+                                root.active-tab = 1;
+                                root.preview-conversion();
+                            }
+                        }
+                        Button {
+                            text: "Convert";
+                            enabled: !root.converting;
+                            clicked => {
+                                root.active-tab = 1;
+                                root.start-conversion();
+                            }
+                        }
+                    }
                 }
             }
+        }
 
-            Text { text: "Status: " + root.status-text; }
+        Tab {
+            title: "Status";
 
-            GroupBox {
-                title: "Command preview";
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    Text {
+                        text: "Status: " + root.status-text;
+                        vertical-alignment: center;
+                    }
+                    Button {
+                        text: "Cancel";
+                        enabled: root.converting;
+                        clicked => { root.cancel-conversion(); }
+                    }
+                }
+
                 TextEdit {
                     text: root.result-text;
                     read-only: true;
                     wrap: word-wrap;
-                    min-height: 180px;
+                    vertical-stretch: 1;
                     changed text => {
                         self.set-selection-offsets(self.text.character-count, self.text.character-count);
                     }
