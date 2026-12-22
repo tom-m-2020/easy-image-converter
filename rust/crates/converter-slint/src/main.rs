@@ -204,6 +204,7 @@ fn apply_settings(window: &MainWindow, settings: &AppSettings) {
     window.set_avif_maximum_bytes_enabled(settings.avif_maximum_bytes_enabled);
     window.set_avif_maximum_bytes(settings.avif_maximum_bytes.clone().into());
     window.set_avif_search_step(i32::from(settings.avif_search_step));
+    window.set_avif_reuse_previous_quality(settings.avif_reuse_previous_quality);
     window.set_avif_depth(settings.avif_depth.clone().into());
     window.set_avif_yuv(settings.avif_yuv.clone().into());
     window.set_avif_codec(settings.avif_codec.clone().into());
@@ -282,6 +283,7 @@ fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
         avif_maximum_bytes_enabled: window.get_avif_maximum_bytes_enabled(),
         avif_maximum_bytes: window.get_avif_maximum_bytes().to_string(),
         avif_search_step,
+        avif_reuse_previous_quality: window.get_avif_reuse_previous_quality(),
         avif_depth: window.get_avif_depth().to_string(),
         avif_yuv: window.get_avif_yuv().to_string(),
         avif_codec: window.get_avif_codec().to_string(),
@@ -450,6 +452,7 @@ fn copy_format_settings_to_dialog(window: &MainWindow, dialog: &FormatSettingsWi
     dialog.set_avif_maximum_bytes_enabled(window.get_avif_maximum_bytes_enabled());
     dialog.set_avif_maximum_bytes(window.get_avif_maximum_bytes());
     dialog.set_avif_search_step(window.get_avif_search_step());
+    dialog.set_avif_reuse_previous_quality(window.get_avif_reuse_previous_quality());
     dialog.set_avif_depth(window.get_avif_depth());
     dialog.set_avif_yuv(window.get_avif_yuv());
     dialog.set_avif_codec(window.get_avif_codec());
@@ -481,6 +484,7 @@ fn copy_format_settings_from_dialog(dialog: &FormatSettingsWindow, window: &Main
     window.set_avif_maximum_bytes_enabled(dialog.get_avif_maximum_bytes_enabled());
     window.set_avif_maximum_bytes(dialog.get_avif_maximum_bytes());
     window.set_avif_search_step(dialog.get_avif_search_step());
+    window.set_avif_reuse_previous_quality(dialog.get_avif_reuse_previous_quality());
     window.set_avif_depth(dialog.get_avif_depth());
     window.set_avif_yuv(dialog.get_avif_yuv());
     window.set_avif_codec(dialog.get_avif_codec());
@@ -686,6 +690,7 @@ struct AvifConversionPlan {
     avifenc_path: PathBuf,
     settings: AvifSettings,
     rate_policy: AvifRatePolicy,
+    reuse_previous_quality: bool,
     aspect_handling: AspectHandling,
     resize_filter: String,
     background_color: String,
@@ -1031,6 +1036,8 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                                     avifenc_path,
                                     settings,
                                     rate_policy,
+                                    reuse_previous_quality: window
+                                        .get_avif_reuse_previous_quality(),
                                     aspect_handling: aspect,
                                     resize_filter: resize_filter.to_string(),
                                     background_color: background_color.to_string(),
@@ -1280,6 +1287,7 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
                             avifenc_path: avifenc_path.clone(),
                             settings: avif_settings.clone(),
                             rate_policy,
+                            reuse_previous_quality: window.get_avif_reuse_previous_quality(),
                             aspect_handling: aspect,
                             resize_filter: resize_filter.to_string(),
                             background_color: background_color.to_string(),
@@ -1400,14 +1408,20 @@ fn format_batch_preview(batch: &PlannedBatch) -> String {
                 )
                 .map(|command| format_command(&command))
                 .unwrap_or_else(|error| format!("Invalid avifenc command: {error}"));
+                let queue_policy = if avif.reuse_previous_quality {
+                    "\nQueue search: later AVIF images start from the previous final quality."
+                } else {
+                    ""
+                };
                 preview.push(format!(
-                    "[{}] {} -> {} ({} x {})\n{}\n{}\n{}",
+                    "[{}] {} -> {} ({} x {})\n{}{}\n{}\n{}",
                     offset + 1,
                     avif.plan.input_path.display(),
                     avif.plan.output_path.display(),
                     avif.plan.dimensions.width,
                     avif.plan.dimensions.height,
                     avif_policy_description(avif.rate_policy),
+                    queue_policy,
                     magick,
                     encoder
                 ));
@@ -1489,6 +1503,7 @@ fn execute_batch(
     let total = batch.jobs.len();
     let mut converted = 0;
     let mut failed = 0;
+    let mut previous_avif_quality = None;
     for (offset, job) in batch.jobs.into_iter().enumerate() {
         if cancellation.load(Ordering::Relaxed) {
             finish_conversion(&window, converted, skipped, failed, true);
@@ -1508,11 +1523,18 @@ fn execute_batch(
             ),
         );
         let result = match &job {
-            PlannedJob::Direct(plan) => run_direct_conversion(plan, &cancellation, &window),
-            PlannedJob::Avif(plan) => run_avif_conversion(plan, &cancellation, &window),
+            PlannedJob::Direct(plan) => {
+                run_direct_conversion(plan, &cancellation, &window).map(|()| None)
+            }
+            PlannedJob::Avif(plan) => {
+                run_avif_conversion(plan, previous_avif_quality, &cancellation, &window)
+            }
         };
         match result {
-            Ok(()) => {
+            Ok(selected_quality) => {
+                if let Some(quality) = selected_quality {
+                    previous_avif_quality = Some(quality);
+                }
                 converted += 1;
                 let format = output_path
                     .extension()
@@ -1863,9 +1885,10 @@ fn prepare_avif_metadata(
 
 fn run_avif_conversion(
     plan: &AvifConversionPlan,
+    previous_quality: Option<u8>,
     cancellation: &AtomicBool,
     window: &slint::Weak<MainWindow>,
-) -> Result<(), String> {
+) -> Result<Option<u8>, String> {
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp_directory = std::env::temp_dir().join(format!(
         "EasyImageConverter-Rust-{}-{counter}",
@@ -1877,7 +1900,13 @@ fn run_avif_conversion(
             temp_directory.display()
         )
     })?;
-    let result = run_avif_conversion_in_directory(plan, &temp_directory, cancellation, window);
+    let result = run_avif_conversion_in_directory(
+        plan,
+        &temp_directory,
+        previous_quality,
+        cancellation,
+        window,
+    );
     if let Err(error) = fs::remove_dir_all(&temp_directory) {
         post_log(
             window,
@@ -1893,9 +1922,10 @@ fn run_avif_conversion(
 fn run_avif_conversion_in_directory(
     plan: &AvifConversionPlan,
     temp_directory: &Path,
+    previous_quality: Option<u8>,
     cancellation: &AtomicBool,
     window: &slint::Weak<MainWindow>,
-) -> Result<(), String> {
+) -> Result<Option<u8>, String> {
     let intermediate = temp_directory.join("intermediate.png");
     let candidate = temp_directory.join("candidate.avif");
     let best = temp_directory.join("best.avif");
@@ -1928,6 +1958,7 @@ fn run_avif_conversion_in_directory(
                 &prepared_metadata,
                 window,
             )
+            .map(|()| None)
         }
         AvifRatePolicy::TargetSize(bytes) => {
             run_avif_encode(
@@ -1945,15 +1976,30 @@ fn run_avif_conversion_in_directory(
                 &prepared_metadata,
                 window,
             )
+            .map(|()| None)
         }
         AvifRatePolicy::StrictMaximum {
             starting_quality,
             search_step,
             maximum_bytes,
         } => {
-            let mut search =
-                AvifQualitySearch::new(search_step, maximum_bytes).map_err(str::to_owned)?;
-            let mut quality = starting_quality;
+            let previous_quality = previous_quality.filter(|_| plan.reuse_previous_quality);
+            let mut quality = previous_quality
+                .map(|quality| quality.min(starting_quality))
+                .unwrap_or(starting_quality);
+            let search_starting_quality = quality;
+            let mut search = if previous_quality.is_some() {
+                post_log(
+                    window,
+                    format!(
+                        "Starting AVIF search from previous final quality {quality}; configured maximum is {starting_quality}."
+                    ),
+                );
+                AvifQualitySearch::adaptive(search_step, maximum_bytes, starting_quality)
+                    .map_err(str::to_owned)?
+            } else {
+                AvifQualitySearch::new(search_step, maximum_bytes).map_err(str::to_owned)?
+            };
             loop {
                 post_log(window, format!("Testing AVIF color quality {quality}..."));
                 run_avif_encode(
@@ -1982,16 +2028,17 @@ fn run_avif_conversion_in_directory(
                                 "Selected quality {selected}; final size is within {maximum_bytes} bytes."
                             ),
                         );
-                        return finalize_avif_output(
+                        finalize_avif_output(
                             &best,
                             &plan.plan.output_path,
                             &prepared_metadata,
                             window,
-                        );
+                        )?;
+                        return Ok(plan.reuse_previous_quality.then_some(selected));
                     }
                     QualitySearchDecision::NoFit => {
                         return Err(format!(
-                            "No AVIF quality from {starting_quality} down to 0 fit within {maximum_bytes} bytes."
+                            "No AVIF quality from {search_starting_quality} down to 0 fit within {maximum_bytes} bytes."
                         ));
                     }
                 }

@@ -220,6 +220,8 @@ pub enum QualitySearchDecision {
 pub struct AvifQualitySearch {
     step: u8,
     maximum_bytes: u64,
+    maximum_quality: u8,
+    probe_higher: bool,
     fitting: Option<u8>,
     oversized: Option<u8>,
 }
@@ -235,16 +237,37 @@ impl AvifQualitySearch {
         Ok(Self {
             step,
             maximum_bytes,
+            maximum_quality: 100,
+            probe_higher: false,
             fitting: None,
             oversized: None,
         })
+    }
+
+    pub fn adaptive(
+        step: u8,
+        maximum_bytes: u64,
+        maximum_quality: u8,
+    ) -> Result<Self, &'static str> {
+        if maximum_quality > 100 {
+            return Err("AVIF maximum quality must be between 0 and 100");
+        }
+        let mut search = Self::new(step, maximum_bytes)?;
+        search.maximum_quality = maximum_quality;
+        search.probe_higher = true;
+        Ok(search)
     }
 
     pub fn record(&mut self, quality: u8, bytes: u64) -> QualitySearchDecision {
         if bytes <= self.maximum_bytes {
             self.fitting = Some(self.fitting.map_or(quality, |value| value.max(quality)));
             let Some(oversized) = self.oversized else {
-                return QualitySearchDecision::Finished(quality);
+                if !self.probe_higher || quality >= self.maximum_quality {
+                    return QualitySearchDecision::Finished(quality);
+                }
+                return QualitySearchDecision::Test(
+                    quality.saturating_add(self.step).min(self.maximum_quality),
+                );
             };
             let fitting = self.fitting.unwrap_or(quality);
             if oversized <= fitting + 1 {

@@ -114,6 +114,29 @@ fn first_quality_that_fits_finishes_immediately() {
 }
 
 #[test]
+fn adaptive_search_steps_up_without_exceeding_configured_quality() {
+    let mut search = AvifQualitySearch::adaptive(5, 100_000, 80).unwrap();
+    assert_eq!(search.record(74, 90_000), QualitySearchDecision::Test(79));
+    assert_eq!(search.record(79, 105_000), QualitySearchDecision::Test(76));
+    assert_eq!(search.record(76, 94_000), QualitySearchDecision::Test(77));
+    assert_eq!(search.record(77, 97_000), QualitySearchDecision::Test(78));
+    assert_eq!(
+        search.record(78, 99_000),
+        QualitySearchDecision::Finished(78)
+    );
+}
+
+#[test]
+fn adaptive_search_stops_at_configured_maximum_quality() {
+    let mut search = AvifQualitySearch::adaptive(5, 100_000, 80).unwrap();
+    assert_eq!(search.record(79, 90_000), QualitySearchDecision::Test(80));
+    assert_eq!(
+        search.record(80, 95_000),
+        QualitySearchDecision::Finished(80)
+    );
+}
+
+#[test]
 fn avif_plan_applies_resize_naming_and_extension() {
     let settings = AvifPlanSettings {
         output_directory: Path::new(r"C:\out"),

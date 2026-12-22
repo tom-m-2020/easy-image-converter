@@ -39,7 +39,7 @@ export component FormatSettingsWindow inherits Window {
     title: root.format-name + " settings";
     icon: @image-url("../assets/app-icon.png");
     width: 560px;
-    height: root.format-name == "AVIF" ? 470px : 390px;
+    height: root.format-name == "AVIF" ? 500px : 390px;
 
     in-out property <string> format-name: "PNG";
     in-out property <bool> png-interlaced;
@@ -64,6 +64,7 @@ export component FormatSettingsWindow inherits Window {
     in-out property <bool> avif-maximum-bytes-enabled;
     in-out property <string> avif-maximum-bytes: "100000";
     in-out property <int> avif-search-step: 5;
+    in-out property <bool> avif-reuse-previous-quality;
     in-out property <string> avif-depth: "10";
     in-out property <string> avif-yuv: "420";
     in-out property <string> avif-codec: "aom";
@@ -153,6 +154,11 @@ export component FormatSettingsWindow inherits Window {
             HorizontalLayout {
                 Text { text: "Search step"; width: 160px; vertical-alignment: center; }
                 SpinBox { minimum: 1; maximum: 100; value <=> root.avif-search-step; enabled: root.avif-quality-enabled && root.avif-maximum-bytes-enabled; }
+            }
+            CheckBox {
+                text: "Start each image from previous final quality";
+                checked <=> root.avif-reuse-previous-quality;
+                enabled: root.avif-quality-enabled && root.avif-maximum-bytes-enabled;
             }
             HorizontalLayout {
                 Text { text: "Depth"; width: 160px; vertical-alignment: center; }
@@ -260,6 +266,7 @@ export component MainWindow inherits Window {
     in-out property <bool> avif-maximum-bytes-enabled: false;
     in-out property <string> avif-maximum-bytes: "100000";
     in-out property <int> avif-search-step: 5;
+    in-out property <bool> avif-reuse-previous-quality: false;
     in-out property <string> avif-depth: "10";
     in-out property <string> avif-yuv: "420";
     in-out property <string> avif-codec: "aom";
