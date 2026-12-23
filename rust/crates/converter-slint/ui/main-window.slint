@@ -218,6 +218,8 @@ export component MainWindow inherits Window {
 
     in-out property <string> input-summary: "No images selected";
     in-out property <string> source-size: "-";
+    in-out property <string> primary-sort: "File name";
+    in-out property <string> secondary-sort: "File size";
     in-out property <string> output-folder: "";
     in-out property <string> output-summary: "No output folder selected";
     in-out property <string> output-format: "PNG - Portable Network Graphics";
@@ -328,6 +330,30 @@ export component MainWindow inherits Window {
                         Button { text: "Select images..."; clicked => { root.select-images(); } }
                     }
                     Text { text: "First image size: " + root.source-size; }
+                    HorizontalLayout {
+                        Text { text: "Primary sort"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["File name", "File size", "Total pixels"];
+                            current-value <=> root.primary-sort;
+                            selected(value) => {
+                                if value == root.secondary-sort {
+                                    root.secondary-sort = value == "File name" ? "File size" : "File name";
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        Text { text: "Secondary sort"; width: 120px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["File name", "File size", "Total pixels"];
+                            current-value <=> root.secondary-sort;
+                            selected(value) => {
+                                if value == root.primary-sort {
+                                    root.secondary-sort = value == "File name" ? "File size" : "File name";
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

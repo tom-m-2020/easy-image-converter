@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::cmp::Ordering as CompareOrdering;
 use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
@@ -155,6 +156,8 @@ fn apply_settings(window: &MainWindow, settings: &AppSettings) {
     window.set_magick_path(settings.magick_path.clone().into());
     window.set_avifenc_path(settings.avifenc_path.clone().into());
     window.set_output_folder(settings.output_folder.clone().into());
+    window.set_primary_sort(settings.primary_sort.clone().into());
+    window.set_secondary_sort(settings.secondary_sort.clone().into());
     window.set_output_summary(if settings.output_folder.is_empty() {
         "No output folder selected".into()
     } else {
@@ -239,6 +242,8 @@ fn settings_from_window(window: &MainWindow) -> Result<AppSettings, String> {
         magick_path: window.get_magick_path().to_string(),
         avifenc_path: window.get_avifenc_path().to_string(),
         output_folder: window.get_output_folder().to_string(),
+        primary_sort: window.get_primary_sort().to_string(),
+        secondary_sort: window.get_secondary_sort().to_string(),
         output_format: window.get_output_format().to_string(),
         filename_template: window.get_filename_template().to_string(),
         collision_policy: window.get_collision_policy().to_string(),
@@ -870,6 +875,11 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
     if files.is_empty() {
         return Err("Select at least one input image.".into());
     }
+    let files = sorted_input_files(
+        files,
+        input_sort_from_text(&window.get_primary_sort())?,
+        input_sort_from_text(&window.get_secondary_sort())?,
+    )?;
     let output_directory = PathBuf::from(window.get_output_folder().as_str());
     if !output_directory.is_dir() {
         return Err("Select an existing output folder.".into());
@@ -1307,6 +1317,84 @@ fn build_batch_from_window(window: &MainWindow, files: &[PathBuf]) -> Result<Pla
         skipped,
         verification_tools,
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InputSort {
+    FileName,
+    FileSize,
+    TotalPixels,
+}
+
+#[derive(Debug)]
+struct SortableInput {
+    path: PathBuf,
+    file_name: String,
+    file_size: u64,
+    total_pixels: u64,
+}
+
+fn input_sort_from_text(value: &str) -> Result<InputSort, String> {
+    match value {
+        "File name" => Ok(InputSort::FileName),
+        "File size" => Ok(InputSort::FileSize),
+        "Total pixels" => Ok(InputSort::TotalPixels),
+        _ => Err(format!("Unknown input sort option: {value}")),
+    }
+}
+
+fn compare_input(left: &SortableInput, right: &SortableInput, sort: InputSort) -> CompareOrdering {
+    match sort {
+        InputSort::FileName => left.file_name.cmp(&right.file_name),
+        InputSort::FileSize => left.file_size.cmp(&right.file_size),
+        InputSort::TotalPixels => left.total_pixels.cmp(&right.total_pixels),
+    }
+}
+
+fn sort_input_records(records: &mut [SortableInput], primary: InputSort, secondary: InputSort) {
+    records.sort_by(|left, right| {
+        compare_input(left, right, primary).then_with(|| compare_input(left, right, secondary))
+    });
+}
+
+fn sorted_input_files(
+    files: &[PathBuf],
+    primary: InputSort,
+    secondary: InputSort,
+) -> Result<Vec<PathBuf>, String> {
+    if primary == secondary {
+        return Err("Primary and secondary input sorting must use different options.".into());
+    }
+
+    let mut records = Vec::with_capacity(files.len());
+    for path in files {
+        let dimensions = imagesize::size(path)
+            .map_err(|error| format!("Could not read {} dimensions: {error}", path.display()))?;
+        let width = u64::try_from(dimensions.width)
+            .map_err(|_| format!("{} width is too large.", path.display()))?;
+        let height = u64::try_from(dimensions.height)
+            .map_err(|_| format!("{} height is too large.", path.display()))?;
+        let total_pixels = width
+            .checked_mul(height)
+            .ok_or_else(|| format!("{} pixel count is too large.", path.display()))?;
+        let file_size = fs::metadata(path)
+            .map_err(|error| format!("Could not read {} file size: {error}", path.display()))?
+            .len();
+        let file_name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .to_lowercase();
+        records.push(SortableInput {
+            path: path.clone(),
+            file_name,
+            file_size,
+            total_pixels,
+        });
+    }
+
+    sort_input_records(&mut records, primary, secondary);
+    Ok(records.into_iter().map(|record| record.path).collect())
 }
 
 fn collect_plan(
@@ -2460,6 +2548,46 @@ mod tests {
         let version = application_version();
         assert!(!version.is_empty());
         assert_ne!(version, "Unknown");
+    }
+
+    #[test]
+    fn input_sort_uses_secondary_key_within_equal_primary_groups() {
+        let mut records = vec![
+            SortableInput {
+                path: PathBuf::from("b.png"),
+                file_name: "b.png".into(),
+                file_size: 20,
+                total_pixels: 250_000,
+            },
+            SortableInput {
+                path: PathBuf::from("c.png"),
+                file_name: "c.png".into(),
+                file_size: 5,
+                total_pixels: 1_000_000,
+            },
+            SortableInput {
+                path: PathBuf::from("a.png"),
+                file_name: "a.png".into(),
+                file_size: 30,
+                total_pixels: 250_000,
+            },
+        ];
+
+        sort_input_records(&mut records, InputSort::TotalPixels, InputSort::FileName);
+
+        let paths = records
+            .iter()
+            .map(|record| record.path.as_path())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            [Path::new("a.png"), Path::new("b.png"), Path::new("c.png")]
+        );
+    }
+
+    #[test]
+    fn input_sort_rejects_duplicate_keys() {
+        assert!(sorted_input_files(&[], InputSort::FileSize, InputSort::FileSize).is_err());
     }
 }
 

@@ -16,6 +16,8 @@ pub struct AppSettings {
     pub magick_path: String,
     pub avifenc_path: String,
     pub output_folder: String,
+    pub primary_sort: String,
+    pub secondary_sort: String,
     pub output_format: String,
     pub filename_template: String,
     pub collision_policy: String,
@@ -76,6 +78,8 @@ impl Default for AppSettings {
             magick_path: "magick.exe".into(),
             avifenc_path: "avifenc.exe".into(),
             output_folder: String::new(),
+            primary_sort: "File name".into(),
+            secondary_sort: "File size".into(),
             output_format: "PNG - Portable Network Graphics".into(),
             filename_template: "{Filename}".into(),
             collision_policy: "Add number".into(),
@@ -231,5 +235,7 @@ mod tests {
         let settings: AppSettings = serde_json::from_str(r#"{"version":1}"#).unwrap();
         assert_eq!(settings.png_compression_level, 9);
         assert_eq!(settings.resize_filter, "Lanczos");
+        assert_eq!(settings.primary_sort, "File name");
+        assert_eq!(settings.secondary_sort, "File size");
     }
 }
