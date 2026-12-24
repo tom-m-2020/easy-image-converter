@@ -2,8 +2,8 @@ use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use converter_core::{
-    MetadataSelection, extract_jpeg_xmp, inspect_png_text, preserve_selected_png_metadata,
-    preserve_selected_png_text,
+    MetadataSelection, extract_jpeg_xmp, inspect_png_text, png_has_icc_profile,
+    preserve_selected_png_metadata, preserve_selected_png_text,
 };
 
 #[test]
@@ -44,6 +44,7 @@ fn jpeg_xmp_is_written_to_png_output() {
             xmp: true,
             ..MetadataSelection::default()
         },
+        None,
         Some(packet),
     )
     .unwrap();
@@ -171,6 +172,7 @@ fn extracted_xmp_is_written_as_xnview_compatible_itxt() {
             xmp: true,
             ..MetadataSelection::default()
         },
+        None,
         Some(xmp),
     )
     .unwrap();
@@ -181,6 +183,39 @@ fn extracted_xmp_is_written_as_xnview_compatible_itxt() {
     expected.extend_from_slice(xmp);
     assert_eq!(finished["XML:com.adobe.xmp"], png_chunk(b"iTXt", &expected));
     assert!(!finished.contains_key("Raw profile type xmp"));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn extracted_icc_is_written_as_png_iccp() {
+    let directory = test_directory();
+    let source = directory.join("source.jpg");
+    let output = directory.join("output.png");
+    let profile = b"test ICC profile";
+    fs::write(&source, [0xff, 0xd8, 0xff, 0xd9]).unwrap();
+    fs::write(&output, png_with_chunks(&[(b"PLTE", &[0, 0, 0])])).unwrap();
+
+    preserve_selected_png_metadata(
+        &source,
+        &output,
+        MetadataSelection {
+            icc: true,
+            ..MetadataSelection::default()
+        },
+        Some(profile),
+        None,
+    )
+    .unwrap();
+
+    let bytes = fs::read(&output).unwrap();
+    let chunk = find_chunk(&bytes, b"iCCP").expect("missing iCCP chunk");
+    assert!(chunk.starts_with(b"ICC Profile\0\0\x78\x01"));
+    assert!(chunk.windows(profile.len()).any(|value| value == profile));
+    assert!(png_has_icc_profile(&output).unwrap());
+    assert!(
+        bytes.windows(4).position(|value| value == b"iCCP")
+            < bytes.windows(4).position(|value| value == b"PLTE")
+    );
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -224,6 +259,22 @@ fn png_with_chunks(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     append_chunk(&mut bytes, b"IDAT", &[]);
     append_chunk(&mut bytes, b"IEND", &[]);
     bytes
+}
+
+fn find_chunk<'a>(png: &'a [u8], expected: &[u8; 4]) -> Option<&'a [u8]> {
+    let mut offset = 8;
+    while offset + 12 <= png.len() {
+        let length = u32::from_be_bytes(png[offset..offset + 4].try_into().unwrap()) as usize;
+        let end = offset + 12 + length;
+        if end > png.len() {
+            return None;
+        }
+        if &png[offset + 4..offset + 8] == expected {
+            return Some(&png[offset + 8..offset + 8 + length]);
+        }
+        offset = end;
+    }
+    None
 }
 
 fn png_chunk(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {

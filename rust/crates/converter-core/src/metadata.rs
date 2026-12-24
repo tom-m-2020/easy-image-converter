@@ -99,13 +99,14 @@ pub fn preserve_selected_png_text(
     output_path: &Path,
     selection: MetadataSelection,
 ) -> io::Result<Vec<PngTextPreservation>> {
-    preserve_selected_png_metadata(source_path, output_path, selection, None)
+    preserve_selected_png_metadata(source_path, output_path, selection, None, None)
 }
 
 pub fn preserve_selected_png_metadata(
     source_path: &Path,
     output_path: &Path,
     selection: MetadataSelection,
+    icc_profile: Option<&[u8]>,
     xmp_packet: Option<&[u8]>,
 ) -> io::Result<Vec<PngTextPreservation>> {
     let source = fs::read(source_path)?;
@@ -126,6 +127,11 @@ pub fn preserve_selected_png_metadata(
     {
         source_chunks.insert("XML:com.adobe.xmp".into(), standard_xmp_chunk(xmp_packet));
     }
+    let icc_chunk = selection
+        .icc
+        .then(|| icc_profile.filter(|profile| !profile.is_empty()))
+        .flatten()
+        .map(standard_icc_chunk);
     let restore_standard_xmp = source_chunks.contains_key("XML:com.adobe.xmp");
     let mut result = Vec::new();
     for keyword in &selected {
@@ -134,7 +140,7 @@ pub fn preserve_selected_png_metadata(
             found: source_chunks.contains_key(*keyword),
         });
     }
-    if source_chunks.is_empty() {
+    if source_chunks.is_empty() && icc_chunk.is_none() {
         return Ok(result);
     }
 
@@ -144,7 +150,10 @@ pub fn preserve_selected_png_metadata(
     let mut inserted = false;
     while offset < output.len() {
         let (chunk_end, chunk_type, keyword) = chunk_at(&output, offset)?;
-        if !inserted && chunk_type == b"IDAT" {
+        if !inserted && matches!(chunk_type, b"PLTE" | b"IDAT") {
+            if let Some(chunk) = &icc_chunk {
+                rewritten.extend_from_slice(chunk);
+            }
             for selected_keyword in &selected {
                 if let Some(chunk) = source_chunks.get(*selected_keyword) {
                     rewritten.extend_from_slice(chunk);
@@ -163,13 +172,39 @@ pub fn preserve_selected_png_metadata(
                             .get(..3)
                             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("dc:")))
         });
-        if !remove {
+        if !remove && !(icc_chunk.is_some() && chunk_type == b"iCCP") {
             rewritten.extend_from_slice(&output[offset..chunk_end]);
         }
         offset = chunk_end;
     }
     fs::write(output_path, rewritten)?;
     Ok(result)
+}
+
+fn standard_icc_chunk(icc_profile: &[u8]) -> Vec<u8> {
+    let mut payload = b"ICC Profile\0\0".to_vec();
+    payload.extend(zlib_stored(icc_profile));
+    png_chunk(b"iCCP", &payload)
+}
+
+fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    let mut output = vec![0x78, 0x01];
+    for (index, block) in data.chunks(u16::MAX as usize).enumerate() {
+        let final_block = index + 1 == data.len().div_ceil(u16::MAX as usize);
+        output.push(u8::from(final_block));
+        let length = block.len() as u16;
+        output.extend(length.to_le_bytes());
+        output.extend((!length).to_le_bytes());
+        output.extend(block);
+    }
+    let mut first = 1_u32;
+    let mut second = 0_u32;
+    for byte in data {
+        first = (first + u32::from(*byte)) % 65_521;
+        second = (second + first) % 65_521;
+    }
+    output.extend(((second << 16) | first).to_be_bytes());
+    output
 }
 
 fn standard_xmp_chunk(xmp_packet: &[u8]) -> Vec<u8> {
@@ -202,6 +237,20 @@ fn crc32(bytes: &[u8]) -> u32 {
 
 pub fn inspect_png_text(path: &Path, keywords: &[&str]) -> io::Result<HashMap<String, Vec<u8>>> {
     png_text_chunks(&fs::read(path)?, keywords)
+}
+
+pub fn png_has_icc_profile(path: &Path) -> io::Result<bool> {
+    let data = fs::read(path)?;
+    validate_png(&data)?;
+    let mut offset = 8;
+    while offset < data.len() {
+        let (chunk_end, chunk_type, _) = chunk_at(&data, offset)?;
+        if chunk_type == b"iCCP" {
+            return Ok(true);
+        }
+        offset = chunk_end;
+    }
+    Ok(false)
 }
 
 fn png_text_chunks(data: &[u8], selected: &[&str]) -> io::Result<HashMap<String, Vec<u8>>> {

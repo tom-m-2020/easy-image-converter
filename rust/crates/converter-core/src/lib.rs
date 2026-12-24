@@ -19,7 +19,7 @@ pub use jpeg::{
 };
 pub use metadata::{
     MetadataSelection, PngTextPreservation, extract_jpeg_xmp, inspect_png_text,
-    preserve_selected_png_metadata, preserve_selected_png_text,
+    png_has_icc_profile, preserve_selected_png_metadata, preserve_selected_png_text,
 };
 pub use plan::{
     AvifPlan, AvifPlanSettings, CollisionPolicy, ConversionPlan, JpegPlanSettings,

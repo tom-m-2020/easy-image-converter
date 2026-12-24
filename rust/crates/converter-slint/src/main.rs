@@ -18,7 +18,7 @@ use converter_core::{
     MetadataSelection, PngFilter, PngPlanSettings, PngSettings, QualitySearchDecision,
     ResizeCondition, TargetSize, ToolCommand, WebpPlanSettings, WebpSettings, build_avif_command,
     build_avif_intermediate_command, build_avif_plan, build_jpeg_plan, build_png_plan,
-    build_webp_plan, calculate_resize_plan, extract_jpeg_xmp, format_command,
+    build_webp_plan, calculate_resize_plan, extract_jpeg_xmp, format_command, png_has_icc_profile,
     preserve_selected_png_metadata,
 };
 use slint::ComponentHandle;
@@ -1688,6 +1688,25 @@ fn run_direct_conversion(
         direct.output_kind.name(),
         window,
     )?;
+    let png_icc = if direct.output_kind == OutputKind::Png
+        && direct.metadata.icc
+        && source_profiles.contains("icc")
+    {
+        let profile = extract_profile_bytes(
+            &direct.plan.command.program,
+            &direct.plan.input_path,
+            "icc",
+            cancellation,
+            window,
+        )?;
+        post_log(
+            window,
+            "Metadata ICC: extracted for explicit PNG storage.".into(),
+        );
+        Some(profile)
+    } else {
+        None
+    };
     let png_xmp = if direct.output_kind == OutputKind::Png && direct.metadata.xmp {
         let xmp = if let Some(xmp) = extract_jpeg_xmp(&direct.plan.input_path)
             .map_err(|error| format!("JPEG XMP inspection failed: {error}"))?
@@ -1757,6 +1776,7 @@ fn run_direct_conversion(
             &direct.plan.input_path,
             &direct.plan.output_path,
             direct.metadata,
+            png_icc.as_deref(),
             png_xmp.as_deref(),
         )
         .map_err(|error| format!("PNG text metadata preservation failed: {error}"))?;
@@ -1920,7 +1940,17 @@ fn verify_preserved_profiles(
     ] {
         let key = name.to_ascii_lowercase();
         if enabled && source_profiles.contains(&key) {
-            if !output_profiles.contains(&key) {
+            let preserved = if key == "icc"
+                && output_path
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+            {
+                png_has_icc_profile(output_path)
+                    .map_err(|error| format!("Metadata ICC verification failed: {error}"))?
+            } else {
+                output_profiles.contains(&key)
+            };
+            if !preserved {
                 return Err(format!("Metadata {name}: preservation failed."));
             }
             post_log(window, format!("Metadata {name}: preserved."));
