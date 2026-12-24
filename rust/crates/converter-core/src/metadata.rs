@@ -45,10 +45,68 @@ pub struct PngTextPreservation {
     pub found: bool,
 }
 
+pub fn extract_jpeg_xmp(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let data = fs::read(path)?;
+    if data.len() < 2 || data[..2] != [0xff, 0xd8] {
+        return Ok(None);
+    }
+
+    const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+    let mut offset = 2;
+    while offset + 4 <= data.len() {
+        if data[offset] != 0xff {
+            offset += 1;
+            continue;
+        }
+        while offset < data.len() && data[offset] == 0xff {
+            offset += 1;
+        }
+        if offset >= data.len() {
+            break;
+        }
+        let marker = data[offset];
+        offset += 1;
+        if marker == 0xda || marker == 0xd9 {
+            break;
+        }
+        if marker == 0x01 || (0xd0..=0xd7).contains(&marker) {
+            continue;
+        }
+        if offset + 2 > data.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "truncated JPEG segment",
+            ));
+        }
+        let length = u16::from_be_bytes(data[offset..offset + 2].try_into().unwrap()) as usize;
+        if length < 2 || offset + length > data.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid JPEG segment length",
+            ));
+        }
+        let payload = &data[offset + 2..offset + length];
+        if marker == 0xe1 && payload.starts_with(XMP_HEADER) {
+            return Ok(Some(payload[XMP_HEADER.len()..].to_vec()));
+        }
+        offset += length;
+    }
+    Ok(None)
+}
+
 pub fn preserve_selected_png_text(
     source_path: &Path,
     output_path: &Path,
     selection: MetadataSelection,
+) -> io::Result<Vec<PngTextPreservation>> {
+    preserve_selected_png_metadata(source_path, output_path, selection, None)
+}
+
+pub fn preserve_selected_png_metadata(
+    source_path: &Path,
+    output_path: &Path,
+    selection: MetadataSelection,
+    xmp_packet: Option<&[u8]>,
 ) -> io::Result<Vec<PngTextPreservation>> {
     let source = fs::read(source_path)?;
     let output = fs::read(output_path)?;
@@ -58,7 +116,16 @@ pub fn preserve_selected_png_text(
         .filter_map(|(keyword, enabled)| enabled.then_some(keyword))
         .chain(selection.xmp.then_some("XML:com.adobe.xmp"))
         .collect::<Vec<_>>();
-    let source_chunks = png_text_chunks(&source, &selected)?;
+    let mut source_chunks = if source.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]) {
+        png_text_chunks(&source, &selected)?
+    } else {
+        HashMap::new()
+    };
+    if selection.xmp
+        && let Some(xmp_packet) = xmp_packet.filter(|packet| !packet.is_empty())
+    {
+        source_chunks.insert("XML:com.adobe.xmp".into(), standard_xmp_chunk(xmp_packet));
+    }
     let restore_standard_xmp = source_chunks.contains_key("XML:com.adobe.xmp");
     let mut result = Vec::new();
     for keyword in &selected {
@@ -103,6 +170,34 @@ pub fn preserve_selected_png_text(
     }
     fs::write(output_path, rewritten)?;
     Ok(result)
+}
+
+fn standard_xmp_chunk(xmp_packet: &[u8]) -> Vec<u8> {
+    let mut payload = b"XML:com.adobe.xmp\0\0\0\0\0".to_vec();
+    payload.extend_from_slice(xmp_packet);
+    png_chunk(b"iTXt", &payload)
+}
+
+fn png_chunk(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut chunk = Vec::with_capacity(payload.len() + 12);
+    chunk.extend((payload.len() as u32).to_be_bytes());
+    chunk.extend(kind);
+    chunk.extend(payload);
+    let mut crc_data = kind.to_vec();
+    crc_data.extend(payload);
+    chunk.extend(crc32(&crc_data).to_be_bytes());
+    chunk
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
+        }
+    }
+    !crc
 }
 
 pub fn inspect_png_text(path: &Path, keywords: &[&str]) -> io::Result<HashMap<String, Vec<u8>>> {

@@ -98,6 +98,46 @@ fn resize_condition_keeps_source_dimensions_when_reduction_does_not_apply() {
 }
 
 #[test]
+fn original_size_omits_resize_arguments() {
+    let output = Path::new(r"C:\out");
+    let input = Path::new(r"C:\images\source.jpg");
+    let mut settings = settings(output);
+    settings.target_size = TargetSize::Original;
+    settings.divisible_by = Some(8);
+    settings.resize_condition = ResizeCondition::Always;
+    let mut reserved = HashSet::new();
+
+    let plan = build_png_plan(
+        input,
+        Dimensions {
+            width: 101,
+            height: 99,
+        },
+        1,
+        &settings,
+        &mut reserved,
+    )
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(
+        plan.dimensions,
+        Dimensions {
+            width: 101,
+            height: 99
+        }
+    );
+    assert!(!plan.resize_required);
+    assert!(
+        !plan
+            .command
+            .arguments
+            .iter()
+            .any(|value| value == "-resize")
+    );
+}
+
+#[test]
 fn reserved_output_names_receive_numbers() {
     let output = Path::new(r"C:\out");
     let mut settings = settings(output);

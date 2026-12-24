@@ -18,7 +18,8 @@ use converter_core::{
     MetadataSelection, PngFilter, PngPlanSettings, PngSettings, QualitySearchDecision,
     ResizeCondition, TargetSize, ToolCommand, WebpPlanSettings, WebpSettings, build_avif_command,
     build_avif_intermediate_command, build_avif_plan, build_jpeg_plan, build_png_plan,
-    build_webp_plan, calculate_resize_plan, format_command, preserve_selected_png_text,
+    build_webp_plan, calculate_resize_plan, extract_jpeg_xmp, format_command,
+    preserve_selected_png_metadata,
 };
 use slint::ComponentHandle;
 
@@ -1518,7 +1519,7 @@ fn format_batch_preview(batch: &PlannedBatch) -> String {
     }
     for input_path in &batch.skipped {
         preview.push(format!(
-            "Skipped existing output for {}",
+            "Skipped input because its planned output already exists: {}",
             input_path.display()
         ));
     }
@@ -1599,6 +1600,7 @@ fn execute_batch(
         }
         post_status(&window, format!("Converting {} of {total}...", offset + 1));
         let (input_path, output_path, dimensions) = job_details(&job);
+        let output_existed = output_path.exists();
         post_log(
             &window,
             format!(
@@ -1635,11 +1637,13 @@ fn execute_batch(
                 );
             }
             Err(error) if cancellation.load(Ordering::Relaxed) => {
+                remove_new_failed_output(output_path, output_existed, &window);
                 post_log(&window, error);
                 finish_conversion(&window, converted, skipped, failed, true);
                 return;
             }
             Err(error) => {
+                remove_new_failed_output(output_path, output_existed, &window);
                 failed += 1;
                 post_log(&window, format!("Conversion failed: {error}"));
             }
@@ -1647,6 +1651,29 @@ fn execute_batch(
     }
 
     finish_conversion(&window, converted, skipped, failed, false);
+}
+
+fn remove_new_failed_output(
+    output_path: &Path,
+    output_existed: bool,
+    window: &slint::Weak<MainWindow>,
+) {
+    if output_existed || !output_path.exists() {
+        return;
+    }
+    match fs::remove_file(output_path) {
+        Ok(()) => post_log(
+            window,
+            format!("Removed incomplete output: {}", output_path.display()),
+        ),
+        Err(error) => post_log(
+            window,
+            format!(
+                "Could not remove incomplete output {}: {error}",
+                output_path.display()
+            ),
+        ),
+    }
 }
 
 fn run_direct_conversion(
@@ -1661,6 +1688,32 @@ fn run_direct_conversion(
         direct.output_kind.name(),
         window,
     )?;
+    let png_xmp = if direct.output_kind == OutputKind::Png && direct.metadata.xmp {
+        let xmp = if let Some(xmp) = extract_jpeg_xmp(&direct.plan.input_path)
+            .map_err(|error| format!("JPEG XMP inspection failed: {error}"))?
+        {
+            Some(xmp)
+        } else if source_profiles.contains("xmp") {
+            Some(extract_profile_bytes(
+                &direct.plan.command.program,
+                &direct.plan.input_path,
+                "xmp",
+                cancellation,
+                window,
+            )?)
+        } else {
+            None
+        };
+        if xmp.is_some() {
+            post_log(
+                window,
+                "Metadata XMP: extracted for XnView-compatible PNG storage.".into(),
+            );
+        }
+        xmp
+    } else {
+        None
+    };
     post_log(window, format_command(&direct.plan.command));
     run_tool_command(&direct.plan.command, cancellation, window)?;
 
@@ -1700,10 +1753,11 @@ fn run_direct_conversion(
     }
 
     if direct.output_kind == OutputKind::Png {
-        let preserved = preserve_selected_png_text(
+        let preserved = preserve_selected_png_metadata(
             &direct.plan.input_path,
             &direct.plan.output_path,
             direct.metadata,
+            png_xmp.as_deref(),
         )
         .map_err(|error| format!("PNG text metadata preservation failed: {error}"))?;
         for field in preserved {
@@ -1722,6 +1776,45 @@ fn run_direct_conversion(
     )
 }
 
+fn extract_profile_bytes(
+    magick_path: &Path,
+    input_path: &Path,
+    profile: &str,
+    cancellation: &AtomicBool,
+    window: &slint::Weak<MainWindow>,
+) -> Result<Vec<u8>, String> {
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let output_path = std::env::temp_dir().join(format!(
+        "EasyImageConverter-Rust-{}-{counter}.{profile}",
+        std::process::id()
+    ));
+    let command = ToolCommand {
+        program: magick_path.to_path_buf(),
+        arguments: vec![
+            input_path.as_os_str().to_owned(),
+            format!("{profile}:{}", output_path.display()).into(),
+        ],
+    };
+    post_log(window, format_command(&command));
+    let result = run_tool_command(&command, cancellation, window).and_then(|()| {
+        fs::read(&output_path).map_err(|error| {
+            format!(
+                "Could not read extracted {} metadata: {error}",
+                profile.to_ascii_uppercase()
+            )
+        })
+    });
+    let _ = fs::remove_file(&output_path);
+    let bytes = result?;
+    if bytes.is_empty() {
+        return Err(format!(
+            "Extracted {} metadata was empty.",
+            profile.to_ascii_uppercase()
+        ));
+    }
+    Ok(bytes)
+}
+
 fn inspect_and_log_metadata(
     magick_path: &Path,
     input_path: &Path,
@@ -1729,7 +1822,15 @@ fn inspect_and_log_metadata(
     output_format: &str,
     window: &slint::Weak<MainWindow>,
 ) -> Result<HashSet<String>, String> {
-    let profiles = inspect_profiles(magick_path, input_path)?;
+    let mut profiles = inspect_profiles(magick_path, input_path)?;
+    if selection.xmp
+        && !profiles.contains("xmp")
+        && extract_jpeg_xmp(input_path)
+            .map_err(|error| format!("JPEG XMP inspection failed: {error}"))?
+            .is_some()
+    {
+        profiles.insert("xmp".into());
+    }
     for (name, enabled) in [
         ("ICC", selection.icc),
         ("EXIF", selection.exif),
@@ -2438,6 +2539,7 @@ fn avif_yuv_from_text(value: &str) -> Result<AvifYuv, String> {
 
 fn target_size_from_window(window: &MainWindow) -> Result<TargetSize, String> {
     match window.get_target_mode().as_str() {
+        "No resizing" => Ok(TargetSize::Original),
         "Megapixels" => Ok(TargetSize::Megapixels(parse_f64(
             &window.get_megapixels(),
             "Megapixels",

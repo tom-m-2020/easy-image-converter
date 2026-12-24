@@ -229,6 +229,18 @@ fn invalid_dimensions_and_megapixels_are_rejected() {
     );
 }
 
+#[test]
+fn original_size_ignores_divisibility() {
+    let source = Dimensions {
+        width: 101,
+        height: 99,
+    };
+    assert_eq!(
+        calculate_resize_plan(source, TargetSize::Original, Some(8)),
+        Ok(source)
+    );
+}
+
 fn os_strings<const N: usize>(values: [&str; N]) -> Vec<OsString> {
     values.into_iter().map(OsString::from).collect()
 }

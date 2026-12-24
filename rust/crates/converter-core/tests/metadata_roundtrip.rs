@@ -1,7 +1,59 @@
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use converter_core::{MetadataSelection, inspect_png_text, preserve_selected_png_text};
+use converter_core::{
+    MetadataSelection, extract_jpeg_xmp, inspect_png_text, preserve_selected_png_metadata,
+    preserve_selected_png_text,
+};
+
+#[test]
+fn standard_jpeg_app1_xmp_is_extracted_without_imagemagick() {
+    let directory = test_directory();
+    let source = directory.join("source.jpg");
+    let packet = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/">test</x:xmpmeta>"#;
+    let mut jpeg = vec![0xff, 0xd8];
+    let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    payload.extend_from_slice(packet);
+    jpeg.extend([0xff, 0xe1]);
+    jpeg.extend(((payload.len() + 2) as u16).to_be_bytes());
+    jpeg.extend(payload);
+    jpeg.extend([0xff, 0xd9]);
+    fs::write(&source, jpeg).unwrap();
+
+    assert_eq!(
+        extract_jpeg_xmp(&source).unwrap().as_deref(),
+        Some(packet.as_slice())
+    );
+
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn jpeg_xmp_is_written_to_png_output() {
+    let directory = test_directory();
+    let source = directory.join("source.jpg");
+    let output = directory.join("output.png");
+    let packet = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/">test</x:xmpmeta>"#;
+    fs::write(&source, [0xff, 0xd8, 0xff, 0xd9]).unwrap();
+    fs::write(&output, png(&[])).unwrap();
+
+    preserve_selected_png_metadata(
+        &source,
+        &output,
+        MetadataSelection {
+            xmp: true,
+            ..MetadataSelection::default()
+        },
+        Some(packet),
+    )
+    .unwrap();
+
+    let finished = inspect_png_text(&output, &["XML:com.adobe.xmp"]).unwrap();
+    let mut expected = b"XML:com.adobe.xmp\0\0\0\0\0".to_vec();
+    expected.extend_from_slice(packet);
+    assert_eq!(finished["XML:com.adobe.xmp"], png_chunk(b"iTXt", &expected));
+    fs::remove_dir_all(directory).unwrap();
+}
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -96,6 +148,39 @@ fn standard_png_xmp_chunk_replaces_magick_raw_profile_representation() {
     assert!(!finished.contains_key("Raw profile type xmp"));
     assert!(!finished.contains_key("dc:title"));
     assert!(!finished.contains_key("xmp:CreateDate"));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn extracted_xmp_is_written_as_xnview_compatible_itxt() {
+    let directory = test_directory();
+    let source = directory.join("source.png");
+    let output = directory.join("output.png");
+    let xmp = br#"<x:xmpmeta><dc:title>Extracted</dc:title></x:xmpmeta>"#;
+    fs::write(&source, png(&[])).unwrap();
+    fs::write(
+        &output,
+        png_with_chunks(&[(b"zTXt", b"Raw profile type xmp\0\0rewritten")]),
+    )
+    .unwrap();
+
+    preserve_selected_png_metadata(
+        &source,
+        &output,
+        MetadataSelection {
+            xmp: true,
+            ..MetadataSelection::default()
+        },
+        Some(xmp),
+    )
+    .unwrap();
+
+    let finished =
+        inspect_png_text(&output, &["XML:com.adobe.xmp", "Raw profile type xmp"]).unwrap();
+    let mut expected = b"XML:com.adobe.xmp\0\0\0\0\0".to_vec();
+    expected.extend_from_slice(xmp);
+    assert_eq!(finished["XML:com.adobe.xmp"], png_chunk(b"iTXt", &expected));
+    assert!(!finished.contains_key("Raw profile type xmp"));
     fs::remove_dir_all(directory).unwrap();
 }
 

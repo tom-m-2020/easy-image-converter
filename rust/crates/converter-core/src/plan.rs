@@ -140,13 +140,14 @@ pub fn build_webp_plan(
 ) -> Result<Option<ConversionPlan>, PlanError> {
     let calculated = calculate_resize_plan(source, settings.target_size, settings.divisible_by)
         .map_err(PlanError::Resize)?;
-    let resize_required = should_resize(
-        source,
-        calculated,
-        settings.aspect_handling,
-        settings.resize_condition,
-    )
-    .map_err(PlanError::Resize)?;
+    let resize_required = settings.target_size != TargetSize::Original
+        && should_resize(
+            source,
+            calculated,
+            settings.aspect_handling,
+            settings.resize_condition,
+        )
+        .map_err(PlanError::Resize)?;
     let dimensions = if resize_required { calculated } else { source };
     let filename = output_filename(
         settings.filename_template,
@@ -227,13 +228,14 @@ pub fn build_jpeg_plan(
 ) -> Result<Option<ConversionPlan>, PlanError> {
     let calculated = calculate_resize_plan(source, settings.target_size, settings.divisible_by)
         .map_err(PlanError::Resize)?;
-    let resize_required = should_resize(
-        source,
-        calculated,
-        settings.aspect_handling,
-        settings.resize_condition,
-    )
-    .map_err(PlanError::Resize)?;
+    let resize_required = settings.target_size != TargetSize::Original
+        && should_resize(
+            source,
+            calculated,
+            settings.aspect_handling,
+            settings.resize_condition,
+        )
+        .map_err(PlanError::Resize)?;
     let dimensions = if resize_required { calculated } else { source };
     let filename = output_filename(
         settings.filename_template,
@@ -290,13 +292,14 @@ pub fn build_avif_plan(
 ) -> Result<Option<AvifPlan>, PlanError> {
     let calculated = calculate_resize_plan(source, settings.target_size, settings.divisible_by)
         .map_err(PlanError::Resize)?;
-    let resize_required = should_resize(
-        source,
-        calculated,
-        settings.aspect_handling,
-        settings.resize_condition,
-    )
-    .map_err(PlanError::Resize)?;
+    let resize_required = settings.target_size != TargetSize::Original
+        && should_resize(
+            source,
+            calculated,
+            settings.aspect_handling,
+            settings.resize_condition,
+        )
+        .map_err(PlanError::Resize)?;
     let dimensions = if resize_required { calculated } else { source };
     let filename = output_filename(
         settings.filename_template,
@@ -331,13 +334,14 @@ pub fn build_png_plan(
 ) -> Result<Option<ConversionPlan>, PlanError> {
     let calculated = calculate_resize_plan(source, settings.target_size, settings.divisible_by)
         .map_err(PlanError::Resize)?;
-    let resize_required = should_resize(
-        source,
-        calculated,
-        settings.aspect_handling,
-        settings.resize_condition,
-    )
-    .map_err(PlanError::Resize)?;
+    let resize_required = settings.target_size != TargetSize::Original
+        && should_resize(
+            source,
+            calculated,
+            settings.aspect_handling,
+            settings.resize_condition,
+        )
+        .map_err(PlanError::Resize)?;
     let dimensions = if resize_required { calculated } else { source };
     let filename = output_filename(
         settings.filename_template,

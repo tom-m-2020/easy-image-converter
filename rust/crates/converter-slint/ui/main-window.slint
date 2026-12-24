@@ -400,7 +400,7 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         Text { text: "Target size mode"; width: 120px; vertical-alignment: center; }
                         ComboBox {
-                            model: ["Megapixels", "Width x Height", "Width", "Height", "Longest side", "Shortest side"];
+                            model: ["No resizing", "Megapixels", "Width x Height", "Width", "Height", "Longest side", "Shortest side"];
                             current-value <=> root.target-mode;
                         }
                     }
@@ -436,7 +436,7 @@ export component MainWindow inherits Window {
                         LineEdit { text <=> root.target-side; }
                     }
 
-                    HorizontalLayout {
+                    if root.target-mode != "No resizing": HorizontalLayout {
                         Text { text: "Aspect handling"; width: 120px; vertical-alignment: center; }
                         ComboBox {
                             model: ["Stretch", "Crop", "Pad"];
@@ -444,7 +444,7 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    HorizontalLayout {
+                    if root.target-mode != "No resizing": HorizontalLayout {
                         Text { text: "Enlarge / Reduce"; width: 120px; vertical-alignment: center; }
                         ComboBox {
                             model: ["Always", "Reduce only", "Enlarge only"];
@@ -452,12 +452,12 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    HorizontalLayout {
+                    if root.target-mode != "No resizing": HorizontalLayout {
                         CheckBox { text: "Divisible by"; width: 120px; checked <=> root.divisible-enabled; }
                         LineEdit { text <=> root.divisible-by; enabled: root.divisible-enabled; }
                     }
 
-                    HorizontalLayout {
+                    if root.target-mode != "No resizing": HorizontalLayout {
                         Text { text: "Scaling method"; width: 120px; vertical-alignment: center; }
                         ComboBox {
                             model: ["Lanczos", "Mitchell", "Cubic", "Catrom", "Triangle", "Point"];

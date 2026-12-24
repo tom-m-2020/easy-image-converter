@@ -18,7 +18,8 @@ pub use jpeg::{
     JpegSubsampling, build_jpeg_command,
 };
 pub use metadata::{
-    MetadataSelection, PngTextPreservation, inspect_png_text, preserve_selected_png_text,
+    MetadataSelection, PngTextPreservation, extract_jpeg_xmp, inspect_png_text,
+    preserve_selected_png_metadata, preserve_selected_png_text,
 };
 pub use plan::{
     AvifPlan, AvifPlanSettings, CollisionPolicy, ConversionPlan, JpegPlanSettings,

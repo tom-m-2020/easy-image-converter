@@ -10,6 +10,7 @@ pub struct Dimensions {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TargetSize {
+    Original,
     Megapixels(f64),
     WidthHeight(Dimensions),
     Width(u32),
@@ -60,8 +61,12 @@ pub fn calculate_resize_plan(
     divisible_by: Option<u32>,
 ) -> Result<Dimensions, ResizeError> {
     validate_source(source)?;
+    if target == TargetSize::Original {
+        return Ok(source);
+    }
 
     let mut result = match target {
+        TargetSize::Original => unreachable!(),
         TargetSize::Megapixels(megapixels) => {
             if !megapixels.is_finite() || megapixels <= 0.0 {
                 return Err(ResizeError::TargetMegapixelsMustBePositive);
